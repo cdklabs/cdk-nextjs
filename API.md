@@ -4,6 +4,8 @@
 
 ### NextjsApi <a name="NextjsApi" id="cdk-nextjs.NextjsApi"></a>
 
+- *Implements:* constructs.IConstruct, constructs.IDependable
+
 Creates an API Gateway REST API for Next.js applications.
 
 #### Initializers <a name="Initializers" id="cdk-nextjs.NextjsApi.Initializer"></a>
@@ -202,6 +204,8 @@ Matches this stack's `UPDATE_COMPLETE` and `UPDATE_ROLLBACK_COMPLETE` and invoke
 
 ### NextjsBaseConstruct <a name="NextjsBaseConstruct" id="cdk-nextjs.NextjsBaseConstruct"></a>
 
+- *Implements:* constructs.IConstruct, constructs.IDependable
+
 Base class for all Next.js root constructs.
 
 #### Initializers <a name="Initializers" id="cdk-nextjs.NextjsBaseConstruct.Initializer"></a>
@@ -389,6 +393,8 @@ public readonly nextjsStaticAssets: NextjsStaticAssets;
 
 
 ### NextjsBuild <a name="NextjsBuild" id="cdk-nextjs.NextjsBuild"></a>
+
+- *Implements:* constructs.IConstruct, constructs.IDependable
 
 Builds Next.js assets.
 
@@ -744,6 +750,8 @@ From the deployment root to the Next.js project dir, POSIX, `""` when the app is
 
 ### NextjsCache <a name="NextjsCache" id="cdk-nextjs.NextjsCache"></a>
 
+- *Implements:* constructs.IConstruct, constructs.IDependable
+
 Next.js Cache construct providing unified S3 and DynamoDB cache management.
 
 #### Initializers <a name="Initializers" id="cdk-nextjs.NextjsCache.Initializer"></a>
@@ -947,6 +955,8 @@ The Lambda function behind `cacheSeed`.
 
 ### NextjsContainers <a name="NextjsContainers" id="cdk-nextjs.NextjsContainers"></a>
 
+- *Implements:* constructs.IConstruct, constructs.IDependable
+
 Next.js load balanced via Application Load Balancer with containers via AWS Fargate.
 
 #### Initializers <a name="Initializers" id="cdk-nextjs.NextjsContainers.Initializer"></a>
@@ -1148,6 +1158,8 @@ public readonly url: string;
 
 ### NextjsDistribution <a name="NextjsDistribution" id="cdk-nextjs.NextjsDistribution"></a>
 
+- *Implements:* constructs.IConstruct, constructs.IDependable
+
 #### Initializers <a name="Initializers" id="cdk-nextjs.NextjsDistribution.Initializer"></a>
 
 ```typescript
@@ -1317,6 +1329,8 @@ public readonly distribution: Distribution;
 
 
 ### NextjsFunctions <a name="NextjsFunctions" id="cdk-nextjs.NextjsFunctions"></a>
+
+- *Implements:* constructs.IConstruct, constructs.IDependable
 
 Run Next.js in functions on AWS with AWS Lambda.
 
@@ -1510,6 +1524,8 @@ Only for `GLOBAL_FUNCTIONS`.
 
 
 ### NextjsGlobalContainers <a name="NextjsGlobalContainers" id="cdk-nextjs.NextjsGlobalContainers"></a>
+
+- *Implements:* constructs.IConstruct, constructs.IDependable
 
 Deploy Next.js globally distributed with containers. Uses [CloudFront Distribution](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/distribution-working-with.html) as Content Delivery Network (CDN) for global distribution and [AWS Fargate](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/AWS_Fargate.html) for containers.
 
@@ -1727,6 +1743,8 @@ public readonly nextjsPostDeploy: NextjsPostDeploy;
 
 ### NextjsGlobalFunctions <a name="NextjsGlobalFunctions" id="cdk-nextjs.NextjsGlobalFunctions"></a>
 
+- *Implements:* constructs.IConstruct, constructs.IDependable
+
 Deploy Next.js globally distributed with functions. Uses [CloudFront Distribution](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/distribution-working-with.html) as Content Delivery Network (CDN) for global distribution and [AWS Lambda Functions](https://docs.aws.amazon.com/lambda/latest/dg/welcome.html) for functions.
 
 #### Initializers <a name="Initializers" id="cdk-nextjs.NextjsGlobalFunctions.Initializer"></a>
@@ -1942,6 +1960,8 @@ public readonly nextjsPostDeploy: NextjsPostDeploy;
 
 
 ### NextjsGlobalWebFunctions <a name="NextjsGlobalWebFunctions" id="cdk-nextjs.NextjsGlobalWebFunctions"></a>
+
+- *Implements:* constructs.IConstruct, constructs.IDependable
 
 Deploy Next.js globally distributed with Lambda Web Functions. Uses [CloudFront Distribution](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/distribution-working-with.html) as Content Delivery Network (CDN) for global distribution and [AWS Lambda Web Functions](https://docs.aws.amazon.com/lambda/latest/dg/web-functions.html) for compute: a Node.js HTTP server per execution environment, serving many requests at once and billed for the CPU they actively use.
 
@@ -2163,6 +2183,8 @@ public readonly nextjsWebFunctions: NextjsWebFunctions;
 
 ### NextjsPostDeploy <a name="NextjsPostDeploy" id="cdk-nextjs.NextjsPostDeploy"></a>
 
+- *Implements:* constructs.IConstruct, constructs.IDependable
+
 Performs post deployment tasks in custom resource.
 
 1. CloudFront Invalidation of every URI of the app (`/*` without a `basePath`)
@@ -2327,6 +2349,8 @@ public readonly lambdaFunction: Function;
 
 
 ### NextjsRegionalContainers <a name="NextjsRegionalContainers" id="cdk-nextjs.NextjsRegionalContainers"></a>
+
+- *Implements:* constructs.IConstruct, constructs.IDependable
 
 Deploy Next.js load balanced with containers. Uses [Application Load Balancer](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/introduction.html) for load balancing and [AWS Fargate](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/AWS_Fargate.html) for containers.
 
@@ -2537,6 +2561,8 @@ public readonly nextjsPostDeploy: NextjsPostDeploy;
 
 
 ### NextjsRegionalFunctions <a name="NextjsRegionalFunctions" id="cdk-nextjs.NextjsRegionalFunctions"></a>
+
+- *Implements:* constructs.IConstruct, constructs.IDependable
 
 Deploy Next.js regionally with functions. Uses API Gateway REST API for routing requests and AWS Lambda Functions for server-side rendering.
 
@@ -2751,6 +2777,8 @@ public readonly nextjsPostDeploy: NextjsPostDeploy;
 
 
 ### NextjsStaticAssets <a name="NextjsStaticAssets" id="cdk-nextjs.NextjsStaticAssets"></a>
+
+- *Implements:* constructs.IConstruct, constructs.IDependable
 
 Creates S3 Bucket for public and _next/static assets and deploys them using S3Deployment.
 
@@ -2979,6 +3007,8 @@ The first of `staticDeployment`, `serviceWorkerDeployment` and `publicDeployment
 
 
 ### NextjsWebFunctions <a name="NextjsWebFunctions" id="cdk-nextjs.NextjsWebFunctions"></a>
+
+- *Implements:* constructs.IConstruct, constructs.IDependable
 
 Run Next.js on AWS Lambda Web Functions.
 
@@ -4079,7 +4109,7 @@ public readonly buildCommand: string;
 
 - *Type:* string
 
-> [{@link NextjsBaseProps ["buildCommand"]}]({@link NextjsBaseProps ["buildCommand"]})
+> [{@link NextjsBaseProps | ["buildCommand"]}]({@link NextjsBaseProps | ["buildCommand"]})
 
 ---
 
