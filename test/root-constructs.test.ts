@@ -899,27 +899,14 @@ describe("NextjsGlobalWebFunctions", () => {
     expect(app.nextjsBuild.architecture).toBe(Architecture.ARM_64);
   });
 
-  describe("Regions", () => {
-    it("fails at synth in a Region without Web Functions", () => {
-      const stack = new Stack(new App(), "Stack", {
-        env: { region: "eu-central-1" },
-      });
-      expect(
-        () =>
-          new NextjsGlobalWebFunctions(stack, "App", {
-            buildDirectory: buildDir,
-          }),
-      ).toThrow(/can't deploy to eu-central-1/);
+  // Web Functions reach new Regions faster than a list in cdk-nextjs would:
+  // CloudFormation, not synth, rejects a Region without them.
+  it("synths in a Region outside the launch announcement", () => {
+    const stack = new Stack(new App(), "Stack", {
+      env: { region: "eu-west-2" },
     });
-
-    it("warns when the Region isn't known at synth", () => {
-      const stack = new Stack(new App(), "Stack");
-      new NextjsGlobalWebFunctions(stack, "App", { buildDirectory: buildDir });
-      Annotations.fromStack(stack).hasWarning(
-        "/Stack/App",
-        Match.stringLikeRegexp("this stack's Region isn't known at synth"),
-      );
-    });
+    new NextjsGlobalWebFunctions(stack, "App", { buildDirectory: buildDir });
+    Template.fromStack(stack).resourceCountIs("AWS::Lambda::WebFunction", 1);
   });
 
   describe("overrides", () => {
