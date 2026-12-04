@@ -546,26 +546,40 @@ function skipDraftAndForkAutoQueue() {
  *
  * Neither needs `pull_request_target`: both act only on pull requests from
  * branches in this repository (auto-queue tests the head repo, auto-approve
- * only approves cdklabs-automation's upgrade PRs), and those get the
- * workflow's write token and secrets under `pull_request` too. On a fork PR,
- * where `pull_request` gets a read-only token and no secrets, neither does
- * anything.
+ * only approves the upgrade bots' PRs), and those get the workflow's write
+ * token and secrets under `pull_request` too. On a fork PR, where
+ * `pull_request` gets a read-only token and no secrets, neither does anything.
  *
- * `events` is private in projen; the bracket access is TypeScript's escape
- * hatch for that. Loud if a projen upgrade renames a workflow or stops using
- * `pull_request_target`, so this can be dropped rather than silently no-op.
+ * A file override, projen's public escape hatch, because a workflow's events
+ * are private. It restates projen's event types, so a projen upgrade that
+ * changes them needs the same change here. Loud if a projen upgrade renames a
+ * workflow, rather than silently bringing `pull_request_target` back.
  */
 function useNoPullRequestTarget() {
-  for (const name of ["auto-approve", "auto-queue"]) {
-    const workflow = project.github?.tryFindWorkflow(name);
-    const events = workflow?.events;
-    if (!events?.pullRequestTarget) {
+  const triggers: Record<string, object> = {
+    "auto-approve": {
+      types: [
+        "labeled",
+        "opened",
+        "synchronize",
+        "reopened",
+        "ready_for_review",
+      ],
+    },
+    "auto-queue": {
+      types: ["opened", "reopened", "ready_for_review", "edited"],
+      branches: ["main"],
+    },
+  };
+  for (const [name, trigger] of Object.entries(triggers)) {
+    const file = project.github?.tryFindWorkflow(name)?.file;
+    if (!file) {
       throw new Error(
-        `useNoPullRequestTarget: projen's ${name} workflow is gone or no longer uses pull_request_target`,
+        `useNoPullRequestTarget: projen's ${name} workflow is gone`,
       );
     }
-    events.pullRequest = events.pullRequestTarget;
-    delete events.pullRequestTarget;
+    file.addDeletionOverride("on.pull_request_target");
+    file.addOverride("on.pull_request", trigger);
   }
 }
 
