@@ -6,6 +6,7 @@ import {
   CfnGatewayResponse,
   IdentitySource,
   RequestAuthorizer,
+  ResponseType,
 } from "aws-cdk-lib/aws-apigateway";
 import { Certificate } from "aws-cdk-lib/aws-certificatemanager";
 import {
@@ -96,7 +97,7 @@ describe("NextjsApi", () => {
   // resource. next.js's chrome-devtools-workspace-base-path harness file
   // expects the 404 `next start` gives it, not API Gateway's 403.
   describe("a request no route matches", () => {
-    function createApiWith(overrides?: NextjsApiProps["overrides"]) {
+    function createApiWith(props: Partial<NextjsApiProps> = {}) {
       return new NextjsApi(stack, "NextjsApi", {
         basePath: "/base-path",
         staticAssetsBucket: Bucket.fromBucketName(stack, "Bucket", "my-bucket"),
@@ -106,44 +107,54 @@ describe("NextjsApi", () => {
           code: Code.fromInline("exports.handler = async () => {};"),
         }),
         publicDirEntries: [],
-        overrides,
+        ...props,
       });
+    }
+
+    function gatewayResponses() {
+      return Object.values(
+        Template.fromStack(stack).findResources(
+          "AWS::ApiGateway::GatewayResponse",
+        ),
+      ).map(({ Properties }) => Properties);
     }
 
     it("answers 404 instead of API Gateway's 403", () => {
       createApiWith();
 
-      const template = Template.fromStack(stack);
-      template.resourceCountIs("AWS::ApiGateway::GatewayResponse", 1);
-      template.hasResourceProperties("AWS::ApiGateway::GatewayResponse", {
-        ResponseType: "MISSING_AUTHENTICATION_TOKEN",
-        StatusCode: "404",
-        ResponseTemplates: {
-          "application/json": '{"message":"Not Found"}',
-        },
-      });
+      expect(gatewayResponses()).toEqual([
+        expect.objectContaining({
+          ResponseType: "MISSING_AUTHENTICATION_TOKEN",
+          StatusCode: "404",
+          ResponseParameters: {
+            "gatewayresponse.header.Cache-Control": "'no-store'",
+          },
+          ResponseTemplates: {
+            "application/json": '{"message":"Not Found"}',
+          },
+        }),
+      ]);
     });
 
     it("takes overrides but keeps its response type", () => {
       createApiWith({
-        missingRouteResponseProps: {
-          statusCode: "410",
-          responseHeaders: { "Cache-Control": "'no-store'" },
-          // A JS caller can still pass the omitted key.
-          ...({ type: "DEFAULT_4XX" } as object),
+        overrides: {
+          missingRouteResponseProps: {
+            statusCode: "410",
+            templates: { "application/json": '{"message":"Gone"}' },
+            // A JS caller can still pass the omitted key.
+            ...({ type: "DEFAULT_4XX" } as object),
+          },
         },
       });
 
-      Template.fromStack(stack).hasResourceProperties(
-        "AWS::ApiGateway::GatewayResponse",
-        {
+      expect(gatewayResponses()).toEqual([
+        expect.objectContaining({
           ResponseType: "MISSING_AUTHENTICATION_TOKEN",
           StatusCode: "410",
-          ResponseParameters: {
-            "gatewayresponse.header.Cache-Control": "'no-store'",
-          },
-        },
-      );
+          ResponseTemplates: { "application/json": '{"message":"Gone"}' },
+        }),
+      ]);
     });
 
     // A gateway response only takes effect on a deployment that includes it.
@@ -156,9 +167,64 @@ describe("NextjsApi", () => {
       const [{ DependsOn }] = Object.values(deployment);
       expect(DependsOn).toContain(
         stack.getLogicalId(
-          api.missingRouteResponse.node.defaultChild as CfnGatewayResponse,
+          api.missingRouteResponse!.node.defaultChild as CfnGatewayResponse,
         ),
       );
+    });
+
+    it("is off when missingRouteNotFound is false", () => {
+      const api = createApiWith({ missingRouteNotFound: false });
+
+      expect(gatewayResponses()).toEqual([]);
+      expect(api.missingRouteResponse).toBeUndefined();
+    });
+
+    // API Gateway reports an unsigned request to an AWS_IAM method with the
+    // same response type; a 404 there would hide the auth failure.
+    it("keeps the 403 on an API that authorizes with IAM", () => {
+      createApiWith({
+        overrides: {
+          restApiProps: {
+            defaultMethodOptions: {
+              authorizationType: AuthorizationType.IAM,
+            },
+          },
+        },
+      });
+
+      expect(gatewayResponses()).toEqual([]);
+    });
+
+    // API Gateway takes one response per type, so adding a second would fail
+    // the deploy of a stack that already worked around the 403 itself.
+    it("defers to a response of the same type added after it", () => {
+      const api = createApiWith();
+      api.api.addGatewayResponse("OwnNotFound", {
+        type: ResponseType.MISSING_AUTHENTICATION_TOKEN,
+        statusCode: "404",
+      });
+
+      expect(gatewayResponses()).toEqual([
+        expect.objectContaining({
+          ResponseType: "MISSING_AUTHENTICATION_TOKEN",
+          StatusCode: "404",
+        }),
+      ]);
+      expect(api.missingRouteResponse).toBeUndefined();
+    });
+
+    it("sits beside a response of another type", () => {
+      const api = createApiWith();
+      api.api.addGatewayResponse("Unauthorized", {
+        type: ResponseType.UNAUTHORIZED,
+        statusCode: "401",
+      });
+
+      expect(
+        gatewayResponses()
+          .map((r) => r.ResponseType)
+          .sort(),
+      ).toEqual(["MISSING_AUTHENTICATION_TOKEN", "UNAUTHORIZED"]);
     });
   });
 
