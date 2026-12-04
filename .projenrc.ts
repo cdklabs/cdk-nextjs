@@ -3,6 +3,7 @@ import { ProjenStruct, Struct } from "@mrgrain/jsii-struct-builder";
 import { CdklabsConstructLibrary } from "cdklabs-projen-project-types";
 import { javascript, JsonPatch, ReleasableCommits } from "projen";
 import { LambdaRuntime } from "projen/lib/awscdk";
+import { PullRequestLintTrigger } from "projen/lib/github";
 import { JobStep } from "projen/lib/github/workflows-model";
 import { UpgradeDependenciesSchedule } from "projen/lib/javascript";
 
@@ -177,6 +178,8 @@ const project = new CdklabsConstructLibrary({
       ],
     },
     pullRequestLintOptions: {
+      // See useNoPullRequestTarget.
+      trigger: PullRequestLintTrigger.PULL_REQUEST,
       semanticTitleOptions: {
         types: [
           // see commit types here: https://www.conventionalcommits.org/en/v1.0.0/#summary
@@ -219,6 +222,7 @@ checkBundleSyntax(bundle());
 typeCheckEsmSources();
 updateGitHubWorkflows();
 skipDraftAndForkAutoQueue();
+useNoPullRequestTarget();
 generateStructs();
 updatePackageJson();
 restrictNextValueImports();
@@ -531,6 +535,38 @@ function skipDraftAndForkAutoQueue() {
     ...job,
     if: job.if ? `(${job.if}) && ${queueable}` : queueable,
   });
+}
+
+/**
+ * GitHub blocks `pull_request_target` in public repositories by default (since
+ * December 2, 2026), so no workflow here uses it. projen's pull-request-lint
+ * takes a `trigger` option (see `pullRequestLintOptions`); auto-approve and
+ * auto-queue hardcode `pull_request_target`, so their triggers move to
+ * `pull_request` here, with the same event types.
+ *
+ * Neither needs `pull_request_target`: both act only on pull requests from
+ * branches in this repository (auto-queue tests the head repo, auto-approve
+ * only approves cdklabs-automation's upgrade PRs), and those get the
+ * workflow's write token and secrets under `pull_request` too. On a fork PR,
+ * where `pull_request` gets a read-only token and no secrets, neither does
+ * anything.
+ *
+ * `events` is private in projen; the bracket access is TypeScript's escape
+ * hatch for that. Loud if a projen upgrade renames a workflow or stops using
+ * `pull_request_target`, so this can be dropped rather than silently no-op.
+ */
+function useNoPullRequestTarget() {
+  for (const name of ["auto-approve", "auto-queue"]) {
+    const workflow = project.github?.tryFindWorkflow(name);
+    const events = workflow?.events;
+    if (!events?.pullRequestTarget) {
+      throw new Error(
+        `useNoPullRequestTarget: projen's ${name} workflow is gone or no longer uses pull_request_target`,
+      );
+    }
+    events.pullRequest = events.pullRequestTarget;
+    delete events.pullRequestTarget;
+  }
 }
 
 /**
