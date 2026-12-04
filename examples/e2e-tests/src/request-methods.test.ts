@@ -136,7 +136,7 @@ test.describe("request methods", () => {
   test("answers HEAD on a dynamic route", async ({ request }) => {
     // Deliberately a route handler and not a static asset: API Gateway declares
     // only `GET` on the `_next/static` and `public/` resources, so a HEAD there is
-    // a 403 `MissingAuthenticationToken`. That is a known limitation of that
+    // API Gateway's own 404. That is a known limitation of that
     // deployment type, not a bug, and testing it here would just encode it.
     const response = await request.head("./api/echo");
     expect(response.status()).toBe(200);

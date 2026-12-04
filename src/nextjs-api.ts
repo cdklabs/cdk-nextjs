@@ -12,6 +12,8 @@ import {
   LambdaIntegrationOptions,
   PassthroughBehavior,
   ResponseTransferMode,
+  GatewayResponse,
+  ResponseType,
 } from "aws-cdk-lib/aws-apigateway";
 import { IVpc } from "aws-cdk-lib/aws-ec2";
 import { Rule } from "aws-cdk-lib/aws-events";
@@ -32,6 +34,7 @@ import { IBucket } from "aws-cdk-lib/aws-s3";
 import { Construct } from "constructs";
 import { LOG_PREFIX } from "./constants";
 import { OptionalFunctionProps } from "./generated-structs/OptionalFunctionProps";
+import { OptionalGatewayResponseOptions } from "./generated-structs/OptionalGatewayResponseOptions";
 import { LAMBDA_RUNTIME } from "./lambda-runtime";
 import {
   NextjsFunctionGroupBehavior,
@@ -56,6 +59,12 @@ export interface NextjsApiOverrides {
    * @see NextjsApiProps.redeployAfterUpdate
    */
   readonly redeployFunctionProps?: OptionalFunctionProps;
+  /**
+   * Props for the gateway response to a request no resource or method
+   * matches.
+   * @see NextjsApi.missingRouteResponse
+   */
+  readonly missingRouteResponseProps?: OptionalGatewayResponseOptions;
 }
 
 export interface NextjsApiProps {
@@ -185,16 +194,28 @@ export class NextjsApi extends Construct {
    * invokes {@link redeployFunction}.
    */
   public readonly redeployRule?: Rule;
+  /**
+   * Answers 404 to a request that no resource, or no method on its resource,
+   * matches, the way `next start` answers a path it has no route for.
+   *
+   * API Gateway calls that case `MISSING_AUTHENTICATION_TOKEN` and answers it
+   * itself, with a 403 `{"message":"Missing Authentication Token"}` that reads
+   * like an auth failure. With a `basePath` every path outside it is such a
+   * request, since the resource tree starts at the base path. So is a method a
+   * resource doesn't declare, such as a `HEAD` on the `GET`-only static assets.
+   * Customize it with `overrides.missingRouteResponseProps`.
+   */
+  public readonly missingRouteResponse: GatewayResponse;
 
   private readonly baseResource: IResource;
   private readonly nextResource: IResource;
   /**
    * Resources created only as parents of a group route that no group's subtree
    * covers, left to the default function. API Gateway answers a request for a
-   * resource with no method itself — 403 "Missing Authentication Token" —
+   * resource with no method itself — see {@link missingRouteResponse} —
    * rather than falling back to a `{proxy+}` higher up, so each needs one.
-   * Without it a `/api/reports/**` group turned `/api/reports` and `/api` into
-   * 403s.
+   * Without it a `/api/reports/**` group left `/api/reports` and `/api` to API
+   * Gateway, never reaching the app.
    */
   private readonly groupParentResources: IResource[] = [];
   private readonly props: NextjsApiProps;
@@ -206,6 +227,7 @@ export class NextjsApi extends Construct {
 
     this.validateProps(props);
     this.api = this.createRestApi();
+    this.missingRouteResponse = this.createMissingRouteResponse();
     this.baseResource = this.createBaseResource(props.basePath);
     this.nextResource = this.baseResource.addResource("_next");
     this.staticIntegrationRole = this.createStaticIntegrationRole();
@@ -315,6 +337,18 @@ export class NextjsApi extends Construct {
       // who overrides an integration to BUFFERED gets compression back.
       minCompressionSize: Size.bytes(0),
       ...this.props.overrides?.restApiProps,
+    });
+  }
+
+  /** @see missingRouteResponse */
+  private createMissingRouteResponse(): GatewayResponse {
+    return this.api.addGatewayResponse("MissingRouteResponse", {
+      statusCode: "404",
+      templates: {
+        "application/json": JSON.stringify({ message: "Not Found" }),
+      },
+      ...this.props.overrides?.missingRouteResponseProps,
+      type: ResponseType.MISSING_AUTHENTICATION_TOKEN,
     });
   }
 

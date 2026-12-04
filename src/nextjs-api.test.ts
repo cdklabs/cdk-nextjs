@@ -3,6 +3,7 @@ import { App, Stack } from "aws-cdk-lib";
 import { Annotations, Match, Template } from "aws-cdk-lib/assertions";
 import {
   AuthorizationType,
+  CfnGatewayResponse,
   IdentitySource,
   RequestAuthorizer,
 } from "aws-cdk-lib/aws-apigateway";
@@ -90,6 +91,76 @@ describe("NextjsApi", () => {
       )
       .map((part) => part.split(marker)[1]);
   }
+
+  // With a basePath the tree starts there, so a path outside it matches no
+  // resource. next.js's chrome-devtools-workspace-base-path harness file
+  // expects the 404 `next start` gives it, not API Gateway's 403.
+  describe("a request no route matches", () => {
+    function createApiWith(overrides?: NextjsApiProps["overrides"]) {
+      return new NextjsApi(stack, "NextjsApi", {
+        basePath: "/base-path",
+        staticAssetsBucket: Bucket.fromBucketName(stack, "Bucket", "my-bucket"),
+        serverFunction: new LambdaFunction(stack, "ServerFn", {
+          runtime: Runtime.NODEJS_22_X,
+          handler: "index.handler",
+          code: Code.fromInline("exports.handler = async () => {};"),
+        }),
+        publicDirEntries: [],
+        overrides,
+      });
+    }
+
+    it("answers 404 instead of API Gateway's 403", () => {
+      createApiWith();
+
+      const template = Template.fromStack(stack);
+      template.resourceCountIs("AWS::ApiGateway::GatewayResponse", 1);
+      template.hasResourceProperties("AWS::ApiGateway::GatewayResponse", {
+        ResponseType: "MISSING_AUTHENTICATION_TOKEN",
+        StatusCode: "404",
+        ResponseTemplates: {
+          "application/json": '{"message":"Not Found"}',
+        },
+      });
+    });
+
+    it("takes overrides but keeps its response type", () => {
+      createApiWith({
+        missingRouteResponseProps: {
+          statusCode: "410",
+          responseHeaders: { "Cache-Control": "'no-store'" },
+          // A JS caller can still pass the omitted key.
+          ...({ type: "DEFAULT_4XX" } as object),
+        },
+      });
+
+      Template.fromStack(stack).hasResourceProperties(
+        "AWS::ApiGateway::GatewayResponse",
+        {
+          ResponseType: "MISSING_AUTHENTICATION_TOKEN",
+          StatusCode: "410",
+          ResponseParameters: {
+            "gatewayresponse.header.Cache-Control": "'no-store'",
+          },
+        },
+      );
+    });
+
+    // A gateway response only takes effect on a deployment that includes it.
+    it("is part of the stage's deployment", () => {
+      const api = createApiWith();
+
+      const deployment = Template.fromStack(stack).findResources(
+        "AWS::ApiGateway::Deployment",
+      );
+      const [{ DependsOn }] = Object.values(deployment);
+      expect(DependsOn).toContain(
+        stack.getLogicalId(
+          api.missingRouteResponse.node.defaultChild as CfnGatewayResponse,
+        ),
+      );
+    });
+  });
 
   it("addresses objects at the bucket root when no key prefix is set", () => {
     createApi();
