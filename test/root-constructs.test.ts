@@ -902,14 +902,14 @@ describe("NextjsGlobalWebFunctions", () => {
   describe("Regions", () => {
     it("fails at synth in a Region without Web Functions", () => {
       const stack = new Stack(new App(), "Stack", {
-        env: { region: "eu-central-1" },
+        env: { region: "eu-central-2" },
       });
       expect(
         () =>
           new NextjsGlobalWebFunctions(stack, "App", {
             buildDirectory: buildDir,
           }),
-      ).toThrow(/can't deploy to eu-central-1/);
+      ).toThrow(/can't deploy to eu-central-2/);
     });
 
     it("warns when the Region isn't known at synth", () => {
