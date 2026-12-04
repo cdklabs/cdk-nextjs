@@ -126,8 +126,8 @@ Any object.
 | --- | --- | --- |
 | <code><a href="#cdk-nextjs.NextjsApi.property.node">node</a></code> | <code>constructs.Node</code> | The tree node. |
 | <code><a href="#cdk-nextjs.NextjsApi.property.api">api</a></code> | <code>aws-cdk-lib.aws_apigateway.RestApi</code> | The API Gateway REST API. |
-| <code><a href="#cdk-nextjs.NextjsApi.property.missingRouteResponse">missingRouteResponse</a></code> | <code>aws-cdk-lib.aws_apigateway.GatewayResponse</code> | Answers 404 to a request that no resource, or no method on its resource, matches, the way `next start` answers a path it has no route for. |
 | <code><a href="#cdk-nextjs.NextjsApi.property.url">url</a></code> | <code>string</code> | Public URL of the app, including every path segment the API nests it under. |
+| <code><a href="#cdk-nextjs.NextjsApi.property.missingRouteResponse">missingRouteResponse</a></code> | <code>aws-cdk-lib.aws_apigateway.GatewayResponse</code> | The 404 for a request no route matches. |
 | <code><a href="#cdk-nextjs.NextjsApi.property.redeployFunction">redeployFunction</a></code> | <code>aws-cdk-lib.aws_lambda.Function</code> | Deploys the stage again after each stack update. |
 | <code><a href="#cdk-nextjs.NextjsApi.property.redeployRule">redeployRule</a></code> | <code>aws-cdk-lib.aws_events.Rule</code> | Matches this stack's `UPDATE_COMPLETE` and `UPDATE_ROLLBACK_COMPLETE` and invokes {@link redeployFunction}. |
 
@@ -157,25 +157,6 @@ The API Gateway REST API.
 
 ---
 
-##### `missingRouteResponse`<sup>Required</sup> <a name="missingRouteResponse" id="cdk-nextjs.NextjsApi.property.missingRouteResponse"></a>
-
-```typescript
-public readonly missingRouteResponse: GatewayResponse;
-```
-
-- *Type:* aws-cdk-lib.aws_apigateway.GatewayResponse
-
-Answers 404 to a request that no resource, or no method on its resource, matches, the way `next start` answers a path it has no route for.
-
-API Gateway calls that case `MISSING_AUTHENTICATION_TOKEN` and answers it
-itself, with a 403 `{"message":"Missing Authentication Token"}` that reads
-like an auth failure. With a `basePath` every path outside it is such a
-request, since the resource tree starts at the base path. So is a method a
-resource doesn't declare, such as a `HEAD` on the `GET`-only static assets.
-Customize it with `overrides.missingRouteResponseProps`.
-
----
-
 ##### `url`<sup>Required</sup> <a name="url" id="cdk-nextjs.NextjsApi.property.url"></a>
 
 ```typescript
@@ -192,6 +173,24 @@ over the execute-api endpoint.
 A domain attached after this construct is created (`api.addDomainName()`) is
 still used for the host, but CDK keeps its base path mappings private, so a
 mapping added that way won't show up here.
+
+---
+
+##### `missingRouteResponse`<sup>Optional</sup> <a name="missingRouteResponse" id="cdk-nextjs.NextjsApi.property.missingRouteResponse"></a>
+
+```typescript
+public readonly missingRouteResponse: GatewayResponse;
+```
+
+- *Type:* aws-cdk-lib.aws_apigateway.GatewayResponse
+
+The 404 for a request no route matches.
+
+Added when the app is synthesized, after any response of the same type
+the stack adds by hand, so it is `undefined` until then, and stays so when
+skipped.
+
+> [NextjsApiProps.missingRouteNotFound](NextjsApiProps.missingRouteNotFound)
 
 ---
 
@@ -3306,7 +3305,10 @@ public readonly missingRouteResponseProps: OptionalGatewayResponseOptions;
 
 Props for the gateway response to a request no resource or method matches.
 
-> [NextjsApi.missingRouteResponse](NextjsApi.missingRouteResponse)
+Each prop replaces the default one whole: overriding only
+`statusCode` keeps the `{"message":"Not Found"}` body.
+
+> [NextjsApiProps.missingRouteNotFound](NextjsApiProps.missingRouteNotFound)
 
 ---
 
@@ -3373,6 +3375,7 @@ const nextjsApiProps: NextjsApiProps = { ... }
 | <code><a href="#cdk-nextjs.NextjsApiProps.property.basePath">basePath</a></code> | <code>string</code> | Optional base path for the application. |
 | <code><a href="#cdk-nextjs.NextjsApiProps.property.functionGroupBehaviors">functionGroupBehaviors</a></code> | <code><a href="#cdk-nextjs.NextjsFunctionGroupBehavior">NextjsFunctionGroupBehavior</a>[]</code> | `NextjsBuild.functionGroupBehaviors`: each distinct `route` becomes a resource subtree integrated with its group, so the routes each group was packaged with reach it rather than {@link serverFunction}. |
 | <code><a href="#cdk-nextjs.NextjsApiProps.property.functionGroups">functionGroups</a></code> | <code><a href="#cdk-nextjs.NextjsApiFunctionGroup">NextjsApiFunctionGroup</a>[]</code> | The non-`default` function groups, the Lambdas {@link functionGroupBehaviors} route to. |
+| <code><a href="#cdk-nextjs.NextjsApiProps.property.missingRouteNotFound">missingRouteNotFound</a></code> | <code>boolean</code> | Answer 404 to a request that no resource, or no method on its resource, matches, the way `next start` answers a path it has no route for. |
 | <code><a href="#cdk-nextjs.NextjsApiProps.property.overrides">overrides</a></code> | <code><a href="#cdk-nextjs.NextjsApiOverrides">NextjsApiOverrides</a></code> | Override props for every construct. |
 | <code><a href="#cdk-nextjs.NextjsApiProps.property.redeployAfterUpdate">redeployAfterUpdate</a></code> | <code>boolean</code> | Deploy the stage again once each stack update has finished, so it serves the API as it is after the update. |
 | <code><a href="#cdk-nextjs.NextjsApiProps.property.serverFunction">serverFunction</a></code> | <code>aws-cdk-lib.aws_lambda.IFunction</code> | Required if `NextjsRegionalFunctions`. |
@@ -3441,6 +3444,36 @@ public readonly functionGroups: NextjsApiFunctionGroup[];
 - *Default:* no splitting; `{proxy+}` serves every dynamic route
 
 The non-`default` function groups, the Lambdas {@link functionGroupBehaviors} route to.
+
+---
+
+##### `missingRouteNotFound`<sup>Optional</sup> <a name="missingRouteNotFound" id="cdk-nextjs.NextjsApiProps.property.missingRouteNotFound"></a>
+
+```typescript
+public readonly missingRouteNotFound: boolean;
+```
+
+- *Type:* boolean
+- *Default:* true
+
+Answer 404 to a request that no resource, or no method on its resource, matches, the way `next start` answers a path it has no route for.
+
+API Gateway calls that case `MISSING_AUTHENTICATION_TOKEN` and answers it
+itself, with a 403 `{"message":"Missing Authentication Token"}` that reads
+like an auth failure. With a `basePath` every path outside it is such a
+request, since the resource tree starts at the base path. So is a method a
+resource doesn't declare, such as a `HEAD` on the `GET`-only static assets.
+
+The response applies to the whole REST API, so it is skipped, keeping the
+403, when:
+- `overrides.restApiProps.defaultMethodOptions.authorizationType` is
+  `AWS_IAM`: API Gateway reports an unsigned request with this same type,
+  and a 404 would hide the auth failure.
+- the REST API already has a `MISSING_AUTHENTICATION_TOKEN` response, for
+  example one added with `api.addGatewayResponse()`: API Gateway takes one
+  response per type, and the one added by hand wins.
+
+Customize it with `overrides.missingRouteResponseProps`.
 
 ---
 
@@ -12324,6 +12357,7 @@ const optionalNextjsApiProps: OptionalNextjsApiProps = { ... }
 | **Name** | **Type** | **Description** |
 | --- | --- | --- |
 | <code><a href="#cdk-nextjs.OptionalNextjsApiProps.property.basePath">basePath</a></code> | <code>string</code> | Optional base path for the application. |
+| <code><a href="#cdk-nextjs.OptionalNextjsApiProps.property.missingRouteNotFound">missingRouteNotFound</a></code> | <code>boolean</code> | Answer 404 to a request that no resource, or no method on its resource, matches, the way `next start` answers a path it has no route for. |
 | <code><a href="#cdk-nextjs.OptionalNextjsApiProps.property.publicDirEntries">publicDirEntries</a></code> | <code><a href="#cdk-nextjs.PublicDirEntry">PublicDirEntry</a>[]</code> | Path to directory of Next.js app's public directory. Used to add resources to API Gateway REST API for public directory to go directly to S3. |
 | <code><a href="#cdk-nextjs.OptionalNextjsApiProps.property.redeployAfterUpdate">redeployAfterUpdate</a></code> | <code>boolean</code> | Deploy the stage again once each stack update has finished, so it serves the API as it is after the update. |
 | <code><a href="#cdk-nextjs.OptionalNextjsApiProps.property.serverFunction">serverFunction</a></code> | <code>aws-cdk-lib.aws_lambda.IFunction</code> | Required if `NextjsRegionalFunctions`. |
@@ -12343,6 +12377,36 @@ public readonly basePath: string;
 - *Type:* string
 
 Optional base path for the application.
+
+---
+
+##### `missingRouteNotFound`<sup>Optional</sup> <a name="missingRouteNotFound" id="cdk-nextjs.OptionalNextjsApiProps.property.missingRouteNotFound"></a>
+
+```typescript
+public readonly missingRouteNotFound: boolean;
+```
+
+- *Type:* boolean
+- *Default:* true
+
+Answer 404 to a request that no resource, or no method on its resource, matches, the way `next start` answers a path it has no route for.
+
+API Gateway calls that case `MISSING_AUTHENTICATION_TOKEN` and answers it
+itself, with a 403 `{"message":"Missing Authentication Token"}` that reads
+like an auth failure. With a `basePath` every path outside it is such a
+request, since the resource tree starts at the base path. So is a method a
+resource doesn't declare, such as a `HEAD` on the `GET`-only static assets.
+
+The response applies to the whole REST API, so it is skipped, keeping the
+403, when:
+- `overrides.restApiProps.defaultMethodOptions.authorizationType` is
+  `AWS_IAM`: API Gateway reports an unsigned request with this same type,
+  and a 404 would hide the auth failure.
+- the REST API already has a `MISSING_AUTHENTICATION_TOKEN` response, for
+  example one added with `api.addGatewayResponse()`: API Gateway takes one
+  response per type, and the one added by hand wins.
+
+Customize it with `overrides.missingRouteResponseProps`.
 
 ---
 
