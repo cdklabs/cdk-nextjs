@@ -126,6 +126,7 @@ Any object.
 | --- | --- | --- |
 | <code><a href="#cdk-nextjs.NextjsApi.property.node">node</a></code> | <code>constructs.Node</code> | The tree node. |
 | <code><a href="#cdk-nextjs.NextjsApi.property.api">api</a></code> | <code>aws-cdk-lib.aws_apigateway.RestApi</code> | The API Gateway REST API. |
+| <code><a href="#cdk-nextjs.NextjsApi.property.missingRouteResponse">missingRouteResponse</a></code> | <code>aws-cdk-lib.aws_apigateway.GatewayResponse</code> | Answers 404 to a request that no resource, or no method on its resource, matches, the way `next start` answers a path it has no route for. |
 | <code><a href="#cdk-nextjs.NextjsApi.property.url">url</a></code> | <code>string</code> | Public URL of the app, including every path segment the API nests it under. |
 | <code><a href="#cdk-nextjs.NextjsApi.property.redeployFunction">redeployFunction</a></code> | <code>aws-cdk-lib.aws_lambda.Function</code> | Deploys the stage again after each stack update. |
 | <code><a href="#cdk-nextjs.NextjsApi.property.redeployRule">redeployRule</a></code> | <code>aws-cdk-lib.aws_events.Rule</code> | Matches this stack's `UPDATE_COMPLETE` and `UPDATE_ROLLBACK_COMPLETE` and invokes {@link redeployFunction}. |
@@ -153,6 +154,25 @@ public readonly api: RestApi;
 - *Type:* aws-cdk-lib.aws_apigateway.RestApi
 
 The API Gateway REST API.
+
+---
+
+##### `missingRouteResponse`<sup>Required</sup> <a name="missingRouteResponse" id="cdk-nextjs.NextjsApi.property.missingRouteResponse"></a>
+
+```typescript
+public readonly missingRouteResponse: GatewayResponse;
+```
+
+- *Type:* aws-cdk-lib.aws_apigateway.GatewayResponse
+
+Answers 404 to a request that no resource, or no method on its resource, matches, the way `next start` answers a path it has no route for.
+
+API Gateway calls that case `MISSING_AUTHENTICATION_TOKEN` and answers it
+itself, with a 403 `{"message":"Missing Authentication Token"}` that reads
+like an auth failure. With a `basePath` every path outside it is such a
+request, since the resource tree starts at the base path. So is a method a
+resource doesn't declare, such as a `HEAD` on the `GET`-only static assets.
+Customize it with `overrides.missingRouteResponseProps`.
 
 ---
 
@@ -3258,6 +3278,7 @@ const nextjsApiOverrides: NextjsApiOverrides = { ... }
 | **Name** | **Type** | **Description** |
 | --- | --- | --- |
 | <code><a href="#cdk-nextjs.NextjsApiOverrides.property.dynamicIntegrationProps">dynamicIntegrationProps</a></code> | <code>aws-cdk-lib.aws_apigateway.LambdaIntegrationOptions</code> | *No description.* |
+| <code><a href="#cdk-nextjs.NextjsApiOverrides.property.missingRouteResponseProps">missingRouteResponseProps</a></code> | <code><a href="#cdk-nextjs.OptionalGatewayResponseOptions">OptionalGatewayResponseOptions</a></code> | Props for the gateway response to a request no resource or method matches. |
 | <code><a href="#cdk-nextjs.NextjsApiOverrides.property.redeployFunctionProps">redeployFunctionProps</a></code> | <code><a href="#cdk-nextjs.OptionalFunctionProps">OptionalFunctionProps</a></code> | Props for the function that deploys the stage again after each stack update. |
 | <code><a href="#cdk-nextjs.NextjsApiOverrides.property.restApiProps">restApiProps</a></code> | <code>aws-cdk-lib.aws_apigateway.RestApiProps</code> | *No description.* |
 | <code><a href="#cdk-nextjs.NextjsApiOverrides.property.s3MethodOptions">s3MethodOptions</a></code> | <code>aws-cdk-lib.aws_apigateway.MethodOptions</code> | *No description.* |
@@ -3272,6 +3293,20 @@ public readonly dynamicIntegrationProps: LambdaIntegrationOptions;
 ```
 
 - *Type:* aws-cdk-lib.aws_apigateway.LambdaIntegrationOptions
+
+---
+
+##### `missingRouteResponseProps`<sup>Optional</sup> <a name="missingRouteResponseProps" id="cdk-nextjs.NextjsApiOverrides.property.missingRouteResponseProps"></a>
+
+```typescript
+public readonly missingRouteResponseProps: OptionalGatewayResponseOptions;
+```
+
+- *Type:* <a href="#cdk-nextjs.OptionalGatewayResponseOptions">OptionalGatewayResponseOptions</a>
+
+Props for the gateway response to a request no resource or method matches.
+
+> [NextjsApi.missingRouteResponse](NextjsApi.missingRouteResponse)
 
 ---
 
@@ -12208,6 +12243,67 @@ public readonly invokeMode: InvokeMode;
 - *Default:* InvokeMode.BUFFERED
 
 The type of invocation mode that your Lambda function uses.
+
+---
+
+### OptionalGatewayResponseOptions <a name="OptionalGatewayResponseOptions" id="cdk-nextjs.OptionalGatewayResponseOptions"></a>
+
+OptionalGatewayResponseOptions.
+
+#### Initializer <a name="Initializer" id="cdk-nextjs.OptionalGatewayResponseOptions.Initializer"></a>
+
+```typescript
+import { OptionalGatewayResponseOptions } from 'cdk-nextjs'
+
+const optionalGatewayResponseOptions: OptionalGatewayResponseOptions = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#cdk-nextjs.OptionalGatewayResponseOptions.property.responseHeaders">responseHeaders</a></code> | <code>{[ key: string ]: string}</code> | Custom headers parameters for response. |
+| <code><a href="#cdk-nextjs.OptionalGatewayResponseOptions.property.statusCode">statusCode</a></code> | <code>string</code> | Http status code for response. |
+| <code><a href="#cdk-nextjs.OptionalGatewayResponseOptions.property.templates">templates</a></code> | <code>{[ key: string ]: string}</code> | Custom templates to get mapped as response. |
+
+---
+
+##### `responseHeaders`<sup>Optional</sup> <a name="responseHeaders" id="cdk-nextjs.OptionalGatewayResponseOptions.property.responseHeaders"></a>
+
+```typescript
+public readonly responseHeaders: {[ key: string ]: string};
+```
+
+- *Type:* {[ key: string ]: string}
+- *Default:* no headers
+
+Custom headers parameters for response.
+
+---
+
+##### `statusCode`<sup>Optional</sup> <a name="statusCode" id="cdk-nextjs.OptionalGatewayResponseOptions.property.statusCode"></a>
+
+```typescript
+public readonly statusCode: string;
+```
+
+- *Type:* string
+- *Default:* standard http status code for the response type.
+
+Http status code for response.
+
+---
+
+##### `templates`<sup>Optional</sup> <a name="templates" id="cdk-nextjs.OptionalGatewayResponseOptions.property.templates"></a>
+
+```typescript
+public readonly templates: {[ key: string ]: string};
+```
+
+- *Type:* {[ key: string ]: string}
+- *Default:* Response from api will be returned without applying any transformation.
+
+Custom templates to get mapped as response.
 
 ---
 
