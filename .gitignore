@@ -79,6 +79,7 @@ junit.xml
 !/src/generated-structs/OptionalS3OriginBucketWithOACProps.ts
 !/src/generated-structs/OptionalEdgeFunctionProps.ts
 !/src/generated-structs/OptionalCloudFrontFunctionProps.ts
+!/src/generated-structs/OptionalGatewayResponseOptions.ts
 !/src/generated-structs/OptionalDistributionProps.ts
 !/src/generated-structs/OptionalClusterProps.ts
 !/src/generated-structs/OptionalDockerImageAssetProps.ts

@@ -50,6 +50,28 @@ export interface OptionalNextjsApiProps {
    */
   readonly redeployAfterUpdate?: boolean;
   /**
+   * Answer 404 to a request that no resource, or no method on its resource, matches, the way `next start` answers a path it has no route for.
+   * API Gateway calls that case `MISSING_AUTHENTICATION_TOKEN` and answers it
+   * itself, with a 403 `{"message":"Missing Authentication Token"}` that reads
+   * like an auth failure. With a `basePath` every path outside it is such a
+   * request, since the resource tree starts at the base path. So is a method a
+   * resource doesn't declare, such as a `HEAD` on the `GET`-only static assets.
+   *
+   * The response applies to the whole REST API, so it is skipped, keeping the
+   * 403, when:
+   * - `overrides.restApiProps.defaultMethodOptions.authorizationType` is
+   *   `AWS_IAM`: API Gateway reports an unsigned request with this same type,
+   *   and a 404 would hide the auth failure.
+   * - the REST API already has a `MISSING_AUTHENTICATION_TOKEN` response, for
+   *   example one added with `api.addGatewayResponse()`: API Gateway takes one
+   *   response per type, and the one added by hand wins.
+   *
+   * Customize it with `overrides.missingRouteResponseProps`.
+   * @default true
+   * @stability stable
+   */
+  readonly missingRouteNotFound?: boolean;
+  /**
    * Optional base path for the application.
    * @stability stable
    */
