@@ -44,7 +44,7 @@ The project uses `@mrgrain/jsii-struct-builder` to generate "Optional" versions 
 ### Root Constructs (user-facing entry points)
 `src/root-constructs/` — the five deployment patterns users choose from:
 - **NextjsGlobalFunctions** — CloudFront + Lambda
-- **NextjsGlobalWebFunctions** — CloudFront + Lambda Web Functions (`IAM_AUTH` endpoint behind OAC; 5 Regions, Arm64, 2 GB)
+- **NextjsGlobalWebFunctions** — CloudFront + Lambda Web Functions (`IAM_AUTH` endpoint behind OAC; Arm64, 2 GB)
 - **NextjsGlobalContainers** — CloudFront + Fargate
 - **NextjsRegionalContainers** — ALB + Fargate (no CloudFront, GovCloud compatible)
 - **NextjsRegionalFunctions** — Lambda Function URLs (no CloudFront, GovCloud compatible)

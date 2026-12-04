@@ -1,4 +1,4 @@
-import { Annotations, Stack, Token } from "aws-cdk-lib";
+import { Stack } from "aws-cdk-lib";
 import {
   Distribution,
   FunctionCode,
@@ -34,18 +34,6 @@ import {
 } from "../nextjs-distribution";
 import { NextjsPostDeploy } from "../nextjs-post-deploy";
 import { joinPath } from "../utils/base-path";
-
-/**
- * The Regions Lambda Web Functions are available in.
- * @see https://aws.amazon.com/about-aws/whats-new/2026/10/aws-lambda-web-functions/
- */
-const WEB_FUNCTIONS_REGIONS: readonly string[] = [
-  "us-east-1",
-  "us-east-2",
-  "us-west-2",
-  "ap-northeast-1",
-  "eu-west-1",
-];
 
 export interface NextjsGlobalWebFunctionsConstructOverrides extends NextjsBaseConstructOverrides {
   readonly nextjsDistributionProps?: OptionalNextjsDistributionProps;
@@ -169,7 +157,6 @@ export class NextjsGlobalWebFunctions extends NextjsBaseConstruct {
     props: NextjsGlobalWebFunctionsProps,
   ) {
     // Before `super`, which runs `next build`.
-    assertWebFunctionsRegion(scope);
     if (
       props.distribution &&
       Stack.of(props.distribution) !== Stack.of(scope)
@@ -184,8 +171,6 @@ export class NextjsGlobalWebFunctions extends NextjsBaseConstruct {
     }
     super(scope, id, props, NextjsType.GLOBAL_WEB_FUNCTIONS);
     this.props = props;
-    // On the construct, so each one's warning names it.
-    warnIfWebFunctionsRegionUnknown(this);
     this.distributionIdParameterName = `cdk-nextjs-distribution-id-${this.node.addr}`;
 
     this.nextjsWebFunctions = this.createNextjsWebFunctions();
@@ -328,35 +313,5 @@ export class NextjsGlobalWebFunctions extends NextjsBaseConstruct {
       ...this.props.overrides?.nextjsGlobalWebFunctions
         ?.nextjsDistributionProps,
     });
-  }
-}
-
-/**
- * Fails at synth in a Region without Web Functions, where the deploy would
- * otherwise fail on the first `AWS::Lambda::WebFunction`. An environment-
- * agnostic stack can't be checked: see {@link warnIfWebFunctionsRegionUnknown}.
- */
-function assertWebFunctionsRegion(scope: Construct) {
-  const { region } = Stack.of(scope);
-  if (!Token.isUnresolved(region) && !WEB_FUNCTIONS_REGIONS.includes(region)) {
-    throw new Error(
-      `${LOG_PREFIX} NextjsGlobalWebFunctions can't deploy to ${region}: ` +
-        `Lambda Web Functions are only available in ` +
-        `${WEB_FUNCTIONS_REGIONS.join(", ")}. Deploy the stack to one of ` +
-        `those, or use NextjsGlobalFunctions.`,
-    );
-  }
-}
-
-/** Warns, on `construct`, when its stack's Region isn't known at synth. */
-function warnIfWebFunctionsRegionUnknown(construct: Construct) {
-  if (Token.isUnresolved(Stack.of(construct).region)) {
-    Annotations.of(construct).addWarningV2(
-      "cdk-nextjs:webFunctionsRegionUnknown",
-      `${LOG_PREFIX} NextjsGlobalWebFunctions can only deploy to a Region ` +
-        `with Lambda Web Functions (${WEB_FUNCTIONS_REGIONS.join(", ")}), and ` +
-        `this stack's Region isn't known at synth. Set the stack's \`env\` ` +
-        `to have it checked.`,
-    );
   }
 }
