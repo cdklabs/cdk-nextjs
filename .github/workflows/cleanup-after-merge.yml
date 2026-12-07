@@ -2,98 +2,143 @@ name: Cleanup After Merge
 on:
   pull_request:
     types: [closed]
-# Shares e2e-tests.yml's concurrency group so cleanup queues behind any
-# in-flight e2e-tests run for this PR instead of destroying the stack while
+  # The sweep: destroys the `pr-N` stacks of every closed PR, for when the
+  # `closed` run above never happened or failed. GitHub runs no `pull_request`
+  # workflow on a PR with a merge conflict, `closed` included, so a PR closed
+  # while it conflicts keeps its stacks until this finds them. Daily, because
+  # finding none is one job of a few seconds.
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+# On `closed`, shares e2e-tests.yml's concurrency group so cleanup queues behind
+# any in-flight e2e-tests run for this PR instead of destroying the stack while
 # a deploy for the same PR is still creating it (which leaves the recreated
-# stack orphaned forever, since no further "closed" event will fire).
+# stack orphaned until the sweep). The sweep has a group of its own: it covers
+# many PRs, and skips a stack with an operation in progress instead.
 concurrency:
-  group: e2e-tests-${{ github.event.pull_request.number }}
+  group: ${{ github.event_name == 'pull_request' && format('e2e-tests-{0}', github.event.pull_request.number) || 'cleanup-after-merge-sweep' }}
   cancel-in-progress: false
-env:
-  ENV: pr-${{ github.event.pull_request.number }}
+permissions: {}
 
 jobs:
-  # A fork's PR is skipped: it has no `pr-N` stacks, since e2e-tests.yml never
-  # deploys one, and its `pull_request` run gets no OIDC token to destroy with.
-  # Each job checks out the PR's base branch, which a merged PR is already
-  # part of, because a closed PR's merge ref can be gone.
-  check-if-should-run:
-    if: github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "Workflow should run for closed PR ${{ github.event.pull_request.number }}"
-  cleanup-global-functions:
-    needs: check-if-should-run
-    runs-on: ubuntu-latest
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.base.ref }}
-      - uses: ./.github/actions/setup-base
-        with:
-          aws_account: ${{ vars.AWS_ACCOUNT }}
-      - name: Cleanup global-functions
-        run: cd examples/global-functions && pnpm run destroy:ci
-        continue-on-error: true
-  cleanup-global-web-functions:
-    needs: check-if-should-run
+  # Lists what to destroy as `{pr, base, example}`, one per stack. On `closed`,
+  # every example for that PR (`cdk destroy` of a stack that was never deployed
+  # does nothing). On the sweep, each `pr-N-*` stack whose PR is closed or
+  # merged.
+  #
+  # A fork's PR is skipped on `closed`: it has no `pr-N` stacks, since
+  # e2e-tests.yml never deploys one, and its `pull_request` run gets no OIDC
+  # token to destroy with. Each destroy checks out the PR's base branch, which a
+  # merged PR is already part of, because a closed PR's merge ref can be gone;
+  # the default branch if the base branch is gone too.
+  find-stacks:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       id-token: write
+      pull-requests: read
+    outputs:
+      targets: ${{ steps.find.outputs.targets }}
     steps:
-      - uses: actions/checkout@v4
+      - if: github.event_name != 'pull_request'
+        uses: aws-actions/configure-aws-credentials@v4.2.1
         with:
-          ref: ${{ github.event.pull_request.base.ref }}
-      - uses: ./.github/actions/setup-base
-        with:
-          aws_account: ${{ vars.AWS_ACCOUNT }}
-      - name: Cleanup global-web-functions
-        run: cd examples/global-web-functions && pnpm run destroy:ci
-        continue-on-error: true
-  cleanup-global-containers:
-    needs: check-if-should-run
+          aws-region: us-east-1
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT }}:role/GitHubActionRole
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          # Stack name suffix -> example directory, as e2e-tests.yml deploys them.
+          declare -A EXAMPLES=(
+            [glbl-fns]=global-functions
+            [glbl-web-fns]=global-web-functions
+            [glbl-cntnrs]=global-containers
+            [rgnl-cntnrs]=regional-containers
+            [rgnl-fns]=regional-functions
+          )
+          targets='[]'
+          add() {
+            targets="$(jq -c --arg pr "$1" --arg base "$2" --arg example "$3" \
+              '. + [{pr: $pr, base: $base, example: $example}]' <<<"$targets")"
+          }
+          if [ "$EVENT" = pull_request ]; then
+            for example in "${EXAMPLES[@]}"; do add "$PR" "$BASE" "$example"; done
+          else
+            # Read up front, so that a failed listing fails the job rather than
+            # finding nothing.
+            stacks="$(aws cloudformation describe-stacks --query 'Stacks[].[StackName, StackStatus]' --output text)"
+            declare -A STATE BASES
+            while read -r name status; do
+              [[ "$name" =~ ^pr-([0-9]+)-(.+)$ ]] || continue
+              pr="${BASH_REMATCH[1]}"
+              example="${EXAMPLES[${BASH_REMATCH[2]}]:-}"
+              [ -n "$example" ] || continue
+              # Someone is using it; the next sweep gets it.
+              case "$status" in *_IN_PROGRESS)
+                echo "keeping $name - $status"
+                continue
+                ;;
+              esac
+              if [ -z "${STATE[$pr]:-}" ]; then
+                if info="$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json state,baseRefName --jq '.state + " " + .baseRefName')"; then
+                  STATE[$pr]="${info%% *}"
+                  base="${info#* }"
+                  gh api "repos/$GITHUB_REPOSITORY/branches/$base" --silent 2>/dev/null || base="$DEFAULT_BRANCH"
+                  BASES[$pr]="$base"
+                else
+                  STATE[$pr]=UNKNOWN
+                fi
+              fi
+              case "${STATE[$pr]}" in
+                CLOSED | MERGED) add "$pr" "${BASES[$pr]}" "$example" ;;
+                *) echo "keeping $name - PR #$pr is ${STATE[$pr]}" ;;
+              esac
+            done <<<"$stacks"
+          fi
+          echo "to destroy: $targets"
+          echo "targets=$targets" >>"$GITHUB_OUTPUT"
+
+  destroy:
+    needs: find-stacks
+    if: needs.find-stacks.outputs.targets != '[]'
+    name: Destroy pr-${{ matrix.target.pr }} ${{ matrix.target.example }}
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       id-token: write
+      pull-requests: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.find-stacks.outputs.targets) }}
+    env:
+      ENV: pr-${{ matrix.target.pr }}
     steps:
-      - uses: actions/checkout@v4
+      # A sweep target's PR may have been reopened since it was listed, and
+      # e2e-tests.yml be deploying into the stack again.
+      - id: state
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ matrix.target.pr }}
+        run: echo "state=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json state --jq .state)" >>"$GITHUB_OUTPUT"
+      - if: steps.state.outputs.state != 'OPEN'
+        uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.ref }}
-      - uses: ./.github/actions/setup-base
+          ref: ${{ matrix.target.base }}
+      - if: steps.state.outputs.state != 'OPEN'
+        uses: ./.github/actions/setup-base
         with:
           aws_account: ${{ vars.AWS_ACCOUNT }}
-      - name: Cleanup global-containers
-        run: cd examples/global-containers && pnpm run destroy:ci
-        continue-on-error: true
-  cleanup-regional-containers:
-    needs: check-if-should-run
-    runs-on: ubuntu-latest
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.base.ref }}
-      - uses: ./.github/actions/setup-base
-        with:
-          aws_account: ${{ vars.AWS_ACCOUNT }}
-      - name: Cleanup regional-containers
-        run: cd examples/regional-containers && pnpm run destroy:ci
-        continue-on-error: true
-  cleanup-regional-functions:
-    needs: check-if-should-run
-    runs-on: ubuntu-latest
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.base.ref }}
-      - uses: ./.github/actions/setup-base
-        with:
-          aws_account: ${{ vars.AWS_ACCOUNT }}
-      - name: Cleanup regional-functions
-        run: cd examples/regional-functions && pnpm run destroy:ci
+      - if: steps.state.outputs.state != 'OPEN'
+        name: Destroy
+        env:
+          EXAMPLE: ${{ matrix.target.example }}
+        run: cd "examples/$EXAMPLE" && pnpm run destroy:ci
+        # A stack that fails to delete is still there tomorrow, for the sweep.
         continue-on-error: true
