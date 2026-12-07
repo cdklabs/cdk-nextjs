@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { Annotations, Aspects, Duration, Size, Stack } from "aws-cdk-lib";
+import { Annotations, Duration, Size, Stack } from "aws-cdk-lib";
 import {
   RestApi,
   LambdaIntegration,
@@ -12,10 +12,6 @@ import {
   LambdaIntegrationOptions,
   PassthroughBehavior,
   ResponseTransferMode,
-  AuthorizationType,
-  CfnGatewayResponse,
-  GatewayResponse,
-  ResponseType,
 } from "aws-cdk-lib/aws-apigateway";
 import { IVpc } from "aws-cdk-lib/aws-ec2";
 import { Rule } from "aws-cdk-lib/aws-events";
@@ -33,10 +29,9 @@ import {
   IFunction,
 } from "aws-cdk-lib/aws-lambda";
 import { IBucket } from "aws-cdk-lib/aws-s3";
-import { Construct, IConstruct } from "constructs";
+import { Construct } from "constructs";
 import { LOG_PREFIX } from "./constants";
 import { OptionalFunctionProps } from "./generated-structs/OptionalFunctionProps";
-import { OptionalGatewayResponseOptions } from "./generated-structs/OptionalGatewayResponseOptions";
 import { LAMBDA_RUNTIME } from "./lambda-runtime";
 import {
   NextjsFunctionGroupBehavior,
@@ -61,13 +56,6 @@ export interface NextjsApiOverrides {
    * @see NextjsApiProps.redeployAfterUpdate
    */
   readonly redeployFunctionProps?: OptionalFunctionProps;
-  /**
-   * Props for the gateway response to a request no resource or method
-   * matches. Each prop replaces the default one whole: overriding only
-   * `statusCode` keeps the `{"message":"Not Found"}` body.
-   * @see NextjsApiProps.missingRouteNotFound
-   */
-  readonly missingRouteResponseProps?: OptionalGatewayResponseOptions;
 }
 
 export interface NextjsApiProps {
@@ -145,29 +133,6 @@ export interface NextjsApiProps {
    * @default true
    */
   readonly redeployAfterUpdate?: boolean;
-  /**
-   * Answer 404 to a request that no resource, or no method on its resource,
-   * matches, the way `next start` answers a path it has no route for.
-   *
-   * API Gateway calls that case `MISSING_AUTHENTICATION_TOKEN` and answers it
-   * itself, with a 403 `{"message":"Missing Authentication Token"}` that reads
-   * like an auth failure. With a `basePath` every path outside it is such a
-   * request, since the resource tree starts at the base path. So is a method a
-   * resource doesn't declare, such as a `HEAD` on the `GET`-only static assets.
-   *
-   * The response applies to the whole REST API, so it is skipped, keeping the
-   * 403, when:
-   * - `overrides.restApiProps.defaultMethodOptions.authorizationType` is
-   *   `AWS_IAM`: API Gateway reports an unsigned request with this same type,
-   *   and a 404 would hide the auth failure.
-   * - the REST API already has a `MISSING_AUTHENTICATION_TOKEN` response, for
-   *   example one added with `api.addGatewayResponse()`: API Gateway takes one
-   *   response per type, and the one added by hand wins.
-   *
-   * Customize it with `overrides.missingRouteResponseProps`.
-   * @default true
-   */
-  readonly missingRouteNotFound?: boolean;
 }
 
 /** A non-default function group and the Lambda its routes must reach. */
@@ -220,30 +185,28 @@ export class NextjsApi extends Construct {
    * invokes {@link redeployFunction}.
    */
   public readonly redeployRule?: Rule;
-  /**
-   * The 404 for a request no route matches.
-   *
-   * Added when the app is synthesized, after any response of the same type
-   * the stack adds by hand, so it is `undefined` until then, and stays so when
-   * skipped.
-   * @see NextjsApiProps.missingRouteNotFound
-   */
-  public get missingRouteResponse(): GatewayResponse | undefined {
-    return this._missingRouteResponse;
-  }
-  private _missingRouteResponse?: GatewayResponse;
 
   private readonly baseResource: IResource;
   private readonly nextResource: IResource;
   /**
    * Resources created only as parents of a group route that no group's subtree
    * covers, left to the default function. API Gateway answers a request for a
-   * resource with no method itself — see `missingRouteNotFound` —
+   * resource with no method itself — 403 "Missing Authentication Token" —
    * rather than falling back to a `{proxy+}` higher up, so each needs one.
-   * Without it a `/api/reports/**` group left `/api/reports` and `/api` to API
-   * Gateway, never reaching the app.
+   * Without it a `/api/reports/**` group turned `/api/reports` and `/api` into
+   * 403s.
    */
   private readonly groupParentResources: IResource[] = [];
+  /**
+   * With a `basePath`, the resources above it: the root and, for a nested one,
+   * each segment before the last. Without a method and a `{proxy+}` here, a
+   * path outside the base path matches no resource and API Gateway answers it
+   * itself with a 403 "Missing Authentication Token", where `next start`
+   * answers 404 (and runs `basePath: false` redirects, rewrites and
+   * middleware). Empty without a `basePath`, where the base resource is the
+   * root.
+   */
+  private readonly aboveBasePathResources: IResource[] = [];
   private readonly props: NextjsApiProps;
   private staticIntegrationRole: IRole;
 
@@ -253,7 +216,6 @@ export class NextjsApi extends Construct {
 
     this.validateProps(props);
     this.api = this.createRestApi();
-    this.addMissingRouteResponseAtSynth();
     this.baseResource = this.createBaseResource(props.basePath);
     this.nextResource = this.baseResource.addResource("_next");
     this.staticIntegrationRole = this.createStaticIntegrationRole();
@@ -367,56 +329,6 @@ export class NextjsApi extends Construct {
   }
 
   /**
-   * From an Aspect, so a response the stack adds after this constructor, with
-   * `api.addGatewayResponse()`, is there to defer to.
-   * @see NextjsApiProps.missingRouteNotFound
-   */
-  private addMissingRouteResponseAtSynth() {
-    if (
-      this.props.missingRouteNotFound === false ||
-      this.props.overrides?.restApiProps?.defaultMethodOptions
-        ?.authorizationType === AuthorizationType.IAM
-    ) {
-      return;
-    }
-    Aspects.of(this).add({
-      visit: (node: IConstruct) => {
-        if (node !== this || this._missingRouteResponse) return;
-        if (this.hasMissingAuthenticationTokenResponse()) return;
-        this._missingRouteResponse = this.api.addGatewayResponse(
-          "MissingRouteResponse",
-          {
-            statusCode: "404",
-            // A path can gain a route on the next deploy; don't let a cache in
-            // front of the API keep answering that it has none.
-            responseHeaders: { "Cache-Control": "'no-store'" },
-            templates: {
-              "application/json": JSON.stringify({ message: "Not Found" }),
-            },
-            ...this.props.overrides?.missingRouteResponseProps,
-            type: ResponseType.MISSING_AUTHENTICATION_TOKEN,
-          },
-        );
-      },
-    });
-  }
-
-  /** Whether the stack already gives this REST API that response type. */
-  private hasMissingAuthenticationTokenResponse(): boolean {
-    const type = ResponseType.MISSING_AUTHENTICATION_TOKEN.responseType;
-    const restApiId = Stack.of(this).resolve(this.api.restApiId);
-    return Stack.of(this)
-      .node.findAll()
-      .some(
-        (construct) =>
-          construct instanceof CfnGatewayResponse &&
-          construct.responseType === type &&
-          JSON.stringify(Stack.of(this).resolve(construct.restApiId)) ===
-            JSON.stringify(restApiId),
-      );
-  }
-
-  /**
    * Create base resource path if needed. Important if `basePath` is set.
    *
    * A nested `basePath` ("/team/app") has to become one resource per segment:
@@ -430,12 +342,10 @@ export class NextjsApi extends Construct {
     if (!normalized) {
       return this.api.root;
     }
-    return normalized
-      .split("/")
-      .reduce<IResource>(
-        (parent, segment) => parent.addResource(segment),
-        this.api.root,
-      );
+    return normalized.split("/").reduce<IResource>((parent, segment) => {
+      this.aboveBasePathResources.push(parent);
+      return parent.addResource(segment);
+    }, this.api.root);
   }
 
   private createStaticIntegrationRole() {
@@ -781,6 +691,17 @@ export class NextjsApi extends Construct {
     }
     const proxyResource = this.baseResource.addResource("{proxy+}");
     proxyResource.addMethod("ANY", streamingIntegration);
+    // Paths outside the base path go to Next.js too, which answers them as
+    // `next start` does. A literal segment beats `{proxy+}`, so this catch-all
+    // doesn't take the base path's own requests.
+    for (const resource of this.aboveBasePathResources) {
+      resource.addMethod("ANY", streamingIntegration);
+    }
+    if (this.aboveBasePathResources.length) {
+      this.api.root
+        .addResource("{proxy+}")
+        .addMethod("ANY", streamingIntegration);
+    }
   }
 }
 

@@ -3,10 +3,8 @@ import { App, Stack } from "aws-cdk-lib";
 import { Annotations, Match, Template } from "aws-cdk-lib/assertions";
 import {
   AuthorizationType,
-  CfnGatewayResponse,
   IdentitySource,
   RequestAuthorizer,
-  ResponseType,
 } from "aws-cdk-lib/aws-apigateway";
 import { Certificate } from "aws-cdk-lib/aws-certificatemanager";
 import {
@@ -92,141 +90,6 @@ describe("NextjsApi", () => {
       )
       .map((part) => part.split(marker)[1]);
   }
-
-  // With a basePath the tree starts there, so a path outside it matches no
-  // resource. next.js's chrome-devtools-workspace-base-path harness file
-  // expects the 404 `next start` gives it, not API Gateway's 403.
-  describe("a request no route matches", () => {
-    function createApiWith(props: Partial<NextjsApiProps> = {}) {
-      return new NextjsApi(stack, "NextjsApi", {
-        basePath: "/base-path",
-        staticAssetsBucket: Bucket.fromBucketName(stack, "Bucket", "my-bucket"),
-        serverFunction: new LambdaFunction(stack, "ServerFn", {
-          runtime: Runtime.NODEJS_22_X,
-          handler: "index.handler",
-          code: Code.fromInline("exports.handler = async () => {};"),
-        }),
-        publicDirEntries: [],
-        ...props,
-      });
-    }
-
-    function gatewayResponses() {
-      return Object.values(
-        Template.fromStack(stack).findResources(
-          "AWS::ApiGateway::GatewayResponse",
-        ),
-      ).map(({ Properties }) => Properties);
-    }
-
-    it("answers 404 instead of API Gateway's 403", () => {
-      createApiWith();
-
-      expect(gatewayResponses()).toEqual([
-        expect.objectContaining({
-          ResponseType: "MISSING_AUTHENTICATION_TOKEN",
-          StatusCode: "404",
-          ResponseParameters: {
-            "gatewayresponse.header.Cache-Control": "'no-store'",
-          },
-          ResponseTemplates: {
-            "application/json": '{"message":"Not Found"}',
-          },
-        }),
-      ]);
-    });
-
-    it("takes overrides but keeps its response type", () => {
-      createApiWith({
-        overrides: {
-          missingRouteResponseProps: {
-            statusCode: "410",
-            templates: { "application/json": '{"message":"Gone"}' },
-            // A JS caller can still pass the omitted key.
-            ...({ type: "DEFAULT_4XX" } as object),
-          },
-        },
-      });
-
-      expect(gatewayResponses()).toEqual([
-        expect.objectContaining({
-          ResponseType: "MISSING_AUTHENTICATION_TOKEN",
-          StatusCode: "410",
-          ResponseTemplates: { "application/json": '{"message":"Gone"}' },
-        }),
-      ]);
-    });
-
-    // A gateway response only takes effect on a deployment that includes it.
-    it("is part of the stage's deployment", () => {
-      const api = createApiWith();
-
-      const deployment = Template.fromStack(stack).findResources(
-        "AWS::ApiGateway::Deployment",
-      );
-      const [{ DependsOn }] = Object.values(deployment);
-      expect(DependsOn).toContain(
-        stack.getLogicalId(
-          api.missingRouteResponse!.node.defaultChild as CfnGatewayResponse,
-        ),
-      );
-    });
-
-    it("is off when missingRouteNotFound is false", () => {
-      const api = createApiWith({ missingRouteNotFound: false });
-
-      expect(gatewayResponses()).toEqual([]);
-      expect(api.missingRouteResponse).toBeUndefined();
-    });
-
-    // API Gateway reports an unsigned request to an AWS_IAM method with the
-    // same response type; a 404 there would hide the auth failure.
-    it("keeps the 403 on an API that authorizes with IAM", () => {
-      createApiWith({
-        overrides: {
-          restApiProps: {
-            defaultMethodOptions: {
-              authorizationType: AuthorizationType.IAM,
-            },
-          },
-        },
-      });
-
-      expect(gatewayResponses()).toEqual([]);
-    });
-
-    // API Gateway takes one response per type, so adding a second would fail
-    // the deploy of a stack that already worked around the 403 itself.
-    it("defers to a response of the same type added after it", () => {
-      const api = createApiWith();
-      api.api.addGatewayResponse("OwnNotFound", {
-        type: ResponseType.MISSING_AUTHENTICATION_TOKEN,
-        statusCode: "404",
-      });
-
-      expect(gatewayResponses()).toEqual([
-        expect.objectContaining({
-          ResponseType: "MISSING_AUTHENTICATION_TOKEN",
-          StatusCode: "404",
-        }),
-      ]);
-      expect(api.missingRouteResponse).toBeUndefined();
-    });
-
-    it("sits beside a response of another type", () => {
-      const api = createApiWith();
-      api.api.addGatewayResponse("Unauthorized", {
-        type: ResponseType.UNAUTHORIZED,
-        statusCode: "401",
-      });
-
-      expect(
-        gatewayResponses()
-          .map((r) => r.ResponseType)
-          .sort(),
-      ).toEqual(["MISSING_AUTHENTICATION_TOKEN", "UNAUTHORIZED"]);
-    });
-  });
 
   it("addresses objects at the bucket root when no key prefix is set", () => {
     createApi();
@@ -586,6 +449,76 @@ describe("NextjsApi", () => {
       createApiWithBasePath("/base");
 
       expect(pathParts()).toContain("base");
+    });
+
+    // The resource tree starts at the base path, so without these a path
+    // outside it matches no resource, and API Gateway answers 403 "Missing
+    // Authentication Token" where `next start` answers 404.
+    describe("paths outside it", () => {
+      /** Logical ID of the resource with this path part, or the root's. */
+      function resourceRef(pathPart: string, parentRef: unknown) {
+        const [logicalId] = Object.entries(
+          Template.fromStack(stack).findResources("AWS::ApiGateway::Resource"),
+        ).find(
+          ([, resource]) =>
+            resource.Properties.PathPart === pathPart &&
+            JSON.stringify(resource.Properties.ParentId) ===
+              JSON.stringify(parentRef),
+        )!;
+        return { Ref: logicalId };
+      }
+      const rootRef = {
+        "Fn::GetAtt": [
+          expect.stringMatching(/^NextjsApiRestApi/),
+          "RootResourceId",
+        ],
+      };
+      function rootRefIn(): unknown {
+        const methods = Template.fromStack(stack).findResources(
+          "AWS::ApiGateway::Method",
+        );
+        return Object.values(methods)
+          .map((method) => method.Properties.ResourceId)
+          .find((id) => id["Fn::GetAtt"]?.[1] === "RootResourceId");
+      }
+      function serverMethodOn(resourceId: unknown) {
+        Template.fromStack(stack).hasResourceProperties(
+          "AWS::ApiGateway::Method",
+          {
+            HttpMethod: "ANY",
+            ResourceId: resourceId,
+            Integration: Match.objectLike({ Type: "AWS_PROXY" }),
+          },
+        );
+      }
+
+      it("sends the root and a catch-all under it to the server function", () => {
+        createApiWithBasePath("/base");
+
+        const root = rootRefIn();
+        expect(root).toEqual(rootRef);
+        serverMethodOn(root);
+        serverMethodOn(resourceRef("{proxy+}", root));
+      });
+
+      it("sends each segment above a nested basePath to it too", () => {
+        createApiWithBasePath("/team/app");
+
+        const root = rootRefIn();
+        serverMethodOn(root);
+        serverMethodOn(resourceRef("{proxy+}", root));
+        serverMethodOn(resourceRef("team", root));
+      });
+
+      it("adds nothing above the tree without a basePath", () => {
+        createApiWithBasePath("");
+
+        // One catch-all, the base resource's, which is the root.
+        expect(pathParts().filter((part) => part === "{proxy+}")).toHaveLength(
+          // _next/static/{proxy+} and the root's.
+          2,
+        );
+      });
     });
   });
 

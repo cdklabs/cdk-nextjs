@@ -595,14 +595,6 @@ function generateStructs() {
     .mixin(Struct.fromFqn("aws-cdk-lib.aws_cloudfront.FunctionProps"))
     .allOptional();
   new ProjenStruct(project, {
-    name: "OptionalGatewayResponseOptions",
-    filePath: getFilePath("OptionalGatewayResponseOptions"),
-  })
-    .mixin(Struct.fromFqn("aws-cdk-lib.aws_apigateway.GatewayResponseOptions"))
-    // NextjsApi sets the type: the override customizes one response, not which.
-    .omit("type")
-    .allOptional();
-  new ProjenStruct(project, {
     name: "OptionalDistributionProps",
     filePath: getFilePath("OptionalDistributionProps"),
   })

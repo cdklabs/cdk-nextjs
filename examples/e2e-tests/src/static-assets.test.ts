@@ -16,7 +16,7 @@ import { test, expect, Page } from "@playwright/test";
  *
  * Deliberately no HEAD request anywhere in this file. `nextjs-api.ts` declares
  * only `GET` on the `_next/static` and `public/` resources, so a HEAD against an
- * asset is API Gateway's own 404 on `NextjsRegionalFunctions`. That is
+ * asset is a 403 `MissingAuthenticationToken` on `NextjsRegionalFunctions`. That is
  * a documented limitation of that deployment type; testing it here would only
  * freeze it in place. HEAD is covered against dynamic routes in
  * `request-methods.test.ts`.

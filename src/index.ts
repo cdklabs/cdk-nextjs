@@ -110,7 +110,6 @@ export { OptionalEdgeFunctionProps } from "./generated-structs/OptionalEdgeFunct
 export { OptionalFunctionProps } from "./generated-structs/OptionalFunctionProps";
 export { OptionalWebFunctionProps } from "./generated-structs/OptionalWebFunctionProps";
 export { OptionalFunctionUrlProps } from "./generated-structs/OptionalFunctionUrlProps";
-export { OptionalGatewayResponseOptions } from "./generated-structs/OptionalGatewayResponseOptions";
 export { OptionalS3OriginBucketWithOACProps } from "./generated-structs/OptionalS3OriginBucketWithOACProps";
 export { OptionalVpcProps } from "./generated-structs/OptionalVpcProps";
 export { OptionalCustomResourceProps } from "./generated-structs/OptionalCustomResourceProps";
