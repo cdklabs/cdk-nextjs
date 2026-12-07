@@ -8,6 +8,9 @@ import { JobStep } from "projen/lib/github/workflows-model";
 import { UpgradeDependenciesSchedule } from "projen/lib/javascript";
 
 const nodeVersion = 26;
+// The branches whose PRs auto-queue enables auto-merge on. Read by projen and by
+// useNoPullRequestTarget, which restates auto-queue's trigger.
+const autoQueueBranches = ["main"];
 const pnpmVersion = "10.32.1";
 const project = new CdklabsConstructLibrary({
   // repository config
@@ -91,6 +94,7 @@ const project = new CdklabsConstructLibrary({
     strict: false,
   },
   enablePRAutoMerge: true,
+  ghAutoMergeOptions: { targetBranches: autoQueueBranches },
   depsUpgradeOptions: {
     workflowOptions: {
       schedule: UpgradeDependenciesSchedule.MONTHLY,
@@ -538,17 +542,26 @@ function skipDraftAndForkAutoQueue() {
 }
 
 /**
- * GitHub blocks `pull_request_target` in public repositories by default (since
- * December 2, 2026), so no workflow here uses it. projen's pull-request-lint
- * takes a `trigger` option (see `pullRequestLintOptions`); auto-approve and
- * auto-queue hardcode `pull_request_target`, so their triggers move to
- * `pull_request` here, with the same event types.
+ * No workflow here uses `pull_request_target`: GitHub blocks it in public
+ * repositories by default. projen's pull-request-lint takes a `trigger` option
+ * (see `pullRequestLintOptions`); auto-approve and auto-queue hardcode
+ * `pull_request_target`, so their triggers become `pull_request` here.
  *
- * Neither needs `pull_request_target`: both act only on pull requests from
- * branches in this repository (auto-queue tests the head repo, auto-approve
- * only approves the upgrade bots' PRs), and those get the workflow's write
- * token and secrets under `pull_request` too. On a fork PR, where
- * `pull_request` gets a read-only token and no secrets, neither does anything.
+ * Neither needs `pull_request_target`: both act only on PRs from branches in
+ * this repository (auto-queue tests the head repo, auto-approve only approves
+ * the upgrade bots' PRs), which get the workflow's write token and the
+ * repository's secrets under `pull_request`. A fork's PR gets a read-only
+ * token and no secrets, so neither does anything there.
+ *
+ * A Dependabot PR is the exception: its `pull_request` runs get Dependabot
+ * secrets, not Actions secrets. auto-queue needs `PROJEN_GITHUB_TOKEN` as a
+ * Dependabot secret too, or it fails on Dependabot's security-update PRs.
+ *
+ * auto-queue also runs on `synchronize`, unlike projen's own trigger, because
+ * `pull_request` runs nothing on a PR with a merge conflict: a PR opened with
+ * one would otherwise never be queued, since resolving the conflict sends only
+ * `synchronize`. `gh pr merge --auto` is a no-op on a PR already queued, but it
+ * does re-enable auto-merge on every push after someone turned it off by hand.
  *
  * A file override, projen's public escape hatch, because a workflow's events
  * are private. It restates projen's event types, so a projen upgrade that
@@ -567,8 +580,14 @@ function useNoPullRequestTarget() {
       ],
     },
     "auto-queue": {
-      types: ["opened", "reopened", "ready_for_review", "edited"],
-      branches: ["main"],
+      types: [
+        "opened",
+        "synchronize",
+        "reopened",
+        "ready_for_review",
+        "edited",
+      ],
+      branches: autoQueueBranches,
     },
   };
   for (const [name, trigger] of Object.entries(triggers)) {

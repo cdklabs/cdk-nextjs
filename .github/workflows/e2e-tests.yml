@@ -29,21 +29,20 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
 # Only the deploy jobs get a token permission: `id-token: write`, for AWS OIDC.
-# Each also repeats the fork test (`&same-repo`), so a later `needs` or
-# `always()` change can't hand a fork's code those credentials.
+# Each also repeats the fork test (`&same-repo`), so that a later `needs` or
+# `always()` change can't make one deploy a fork's code. That guards against
+# mistakes in this file; the security boundary is GitHub's (see below).
 permissions: {}
 env:
   ENV: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || github.ref_name }}
 jobs:
   # The gate every deploy job needs: skip e2e tests via a label, never deploy a
-  # fork's code, and always run on a push to main. A fork's code never runs here,
-  # not even after a manual approval, because these jobs get AWS credentials
-  # through OIDC; a maintainer recreates the change on a branch in this
-  # repository instead (see CONTRIBUTING.md). `pull_request`, not
-  # `pull_request_target` (which GitHub blocks in public repositories by
-  # default): a fork's PR runs its own copy of this file, so the gate is
-  # GitHub's, not this condition - a `pull_request` run from a fork gets no
-  # OIDC token, whatever `permissions` asks for, and no secrets.
+  # fork's code, and always run on a push to main. A fork's PR runs its own copy
+  # of this file (once a maintainer approves a first-time contributor's run), so
+  # it could drop this condition; what keeps its code from AWS is that GitHub
+  # gives a `pull_request` run from a fork no OIDC token, whatever `permissions`
+  # asks for, and no secrets. A maintainer recreates a fork's change on a branch
+  # in this repository instead (see CONTRIBUTING.md).
   check-if-should-run:
     runs-on: ubuntu-26.04-arm
     # `github.event_name == 'push'` -> will run after merge to main
