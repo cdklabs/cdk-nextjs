@@ -8,9 +8,6 @@ import { JobStep } from "projen/lib/github/workflows-model";
 import { UpgradeDependenciesSchedule } from "projen/lib/javascript";
 
 const nodeVersion = 26;
-// The branches whose PRs auto-queue enables auto-merge on. Read by projen and by
-// useNoPullRequestTarget, which restates auto-queue's trigger.
-const autoQueueBranches = ["main"];
 const pnpmVersion = "10.32.1";
 const project = new CdklabsConstructLibrary({
   // repository config
@@ -94,7 +91,6 @@ const project = new CdklabsConstructLibrary({
     strict: false,
   },
   enablePRAutoMerge: true,
-  ghAutoMergeOptions: { targetBranches: autoQueueBranches },
   depsUpgradeOptions: {
     workflowOptions: {
       schedule: UpgradeDependenciesSchedule.MONTHLY,
@@ -182,7 +178,7 @@ const project = new CdklabsConstructLibrary({
       ],
     },
     pullRequestLintOptions: {
-      // See useNoPullRequestTarget.
+      // See moveAutoApproveToPullRequest.
       trigger: PullRequestLintTrigger.PULL_REQUEST,
       semanticTitleOptions: {
         types: [
@@ -226,7 +222,7 @@ checkBundleSyntax(bundle());
 typeCheckEsmSources();
 updateGitHubWorkflows();
 skipDraftAndForkAutoQueue();
-useNoPullRequestTarget();
+moveAutoApproveToPullRequest();
 generateStructs();
 updatePackageJson();
 restrictNextValueImports();
@@ -524,6 +520,17 @@ function updateGitHubWorkflows() {
  * ANDed onto whatever condition projen generates (labels, authors), and loud
  * if a projen upgrade renames the workflow or the job, rather than silently
  * bringing back the draft failures or auto-merge for fork PRs.
+ *
+ * auto-queue is the one workflow here on `pull_request_target`, which GitHub
+ * blocks in public repositories unless an Actions event policy allows it; this
+ * repository's policy allows it for auto-queue.yml alone. It needs the trigger
+ * on two kinds of PR: a Dependabot PR, whose `pull_request` runs get no Actions
+ * secrets and so no `PROJEN_GITHUB_TOKEN`, and a PR with a merge conflict, on
+ * which `pull_request` runs nothing. It is safe because the job runs the base
+ * branch's copy of this workflow and none of the PR's code: one `gh pr merge`
+ * on the PR's number. So a job that runs an action (a checkout, say) or calls
+ * a reusable workflow fails synth here, since nothing else would stop it from
+ * getting the token.
  */
 function skipDraftAndForkAutoQueue() {
   const workflow = project.github?.tryFindWorkflow("auto-queue");
@@ -531,6 +538,11 @@ function skipDraftAndForkAutoQueue() {
   if (!workflow || !job) {
     throw new Error(
       "skipDraftAndForkAutoQueue: projen's auto-queue workflow or its enableAutoQueue job is gone",
+    );
+  }
+  if (!("steps" in job) || job.steps.some((step) => step.uses)) {
+    throw new Error(
+      "skipDraftAndForkAutoQueue: auto-queue runs on pull_request_target with PROJEN_GITHUB_TOKEN, so it must not run an action or a reusable workflow, which could check out the PR's code",
     );
   }
   const queueable =
@@ -542,64 +554,31 @@ function skipDraftAndForkAutoQueue() {
 }
 
 /**
- * No workflow here uses `pull_request_target`: GitHub blocks it in public
- * repositories by default. projen's pull-request-lint takes a `trigger` option
- * (see `pullRequestLintOptions`); auto-approve and auto-queue hardcode
- * `pull_request_target`, so their triggers become `pull_request` here.
- *
- * Neither needs `pull_request_target`: both act only on PRs from branches in
- * this repository (auto-queue tests the head repo, auto-approve only approves
- * the upgrade bots' PRs), which get the workflow's write token and the
- * repository's secrets under `pull_request`. A fork's PR gets a read-only
- * token and no secrets, so neither does anything there.
- *
- * A Dependabot PR is the exception: its `pull_request` runs get Dependabot
- * secrets, not Actions secrets. auto-queue needs `PROJEN_GITHUB_TOKEN` as a
- * Dependabot secret too, or it fails on Dependabot's security-update PRs.
- *
- * auto-queue also runs on `synchronize`, unlike projen's own trigger, because
- * `pull_request` runs nothing on a PR with a merge conflict: a PR opened with
- * one would otherwise never be queued, since resolving the conflict sends only
- * `synchronize`. `gh pr merge --auto` is a no-op on a PR already queued, but it
- * does re-enable auto-merge on every push after someone turned it off by hand.
+ * projen's auto-approve hardcodes `pull_request_target`, which GitHub blocks in
+ * public repositories by default, so its trigger becomes `pull_request` here
+ * (projen's pull-request-lint takes a `trigger` option instead; see
+ * `pullRequestLintOptions`). auto-approve only approves the upgrade bots' PRs,
+ * which come from branches in this repository and get the workflow's write
+ * token under `pull_request`. A fork's PR gets a read-only token, so it does
+ * nothing there. auto-queue stays on `pull_request_target`; see
+ * skipDraftAndForkAutoQueue.
  *
  * A file override, projen's public escape hatch, because a workflow's events
  * are private. It restates projen's event types, so a projen upgrade that
- * changes them needs the same change here. Loud if a projen upgrade renames a
+ * changes them needs the same change here. Loud if a projen upgrade renames the
  * workflow, rather than silently bringing `pull_request_target` back.
  */
-function useNoPullRequestTarget() {
-  const triggers: Record<string, object> = {
-    "auto-approve": {
-      types: [
-        "labeled",
-        "opened",
-        "synchronize",
-        "reopened",
-        "ready_for_review",
-      ],
-    },
-    "auto-queue": {
-      types: [
-        "opened",
-        "synchronize",
-        "reopened",
-        "ready_for_review",
-        "edited",
-      ],
-      branches: autoQueueBranches,
-    },
-  };
-  for (const [name, trigger] of Object.entries(triggers)) {
-    const file = project.github?.tryFindWorkflow(name)?.file;
-    if (!file) {
-      throw new Error(
-        `useNoPullRequestTarget: projen's ${name} workflow is gone`,
-      );
-    }
-    file.addDeletionOverride("on.pull_request_target");
-    file.addOverride("on.pull_request", trigger);
+function moveAutoApproveToPullRequest() {
+  const file = project.github?.tryFindWorkflow("auto-approve")?.file;
+  if (!file) {
+    throw new Error(
+      "moveAutoApproveToPullRequest: projen's auto-approve workflow is gone",
+    );
   }
+  file.addDeletionOverride("on.pull_request_target");
+  file.addOverride("on.pull_request", {
+    types: ["labeled", "opened", "synchronize", "reopened", "ready_for_review"],
+  });
 }
 
 /**
