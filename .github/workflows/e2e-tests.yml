@@ -2,7 +2,7 @@ name: e2e-tests
 on:
   push:
     branches: [main]
-  pull_request_target:
+  pull_request:
     branches: [main]
     # `ready_for_review`: a draft runs nothing (see `check-if-should-run`), so
     # marking it ready is what starts its first run.
@@ -29,25 +29,32 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
 # Only the deploy jobs get a token permission: `id-token: write`, for AWS OIDC.
-# Each also repeats the fork test (`&same-repo`), so a later `needs` or
-# `always()` change can't hand a fork's code those credentials.
+# Each also repeats the fork test (`&same-repo`), so that a later `needs` or
+# `always()` change can't make one deploy a fork's code. That guards against
+# mistakes in this file; the security boundary is GitHub's (see below).
 permissions: {}
 env:
-  ENV: ${{ github.event_name == 'pull_request_target' && format('pr-{0}', github.event.number) || github.ref_name }}
+  ENV: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || github.ref_name }}
 jobs:
   # The gate every deploy job needs: skip e2e tests via a label, never deploy a
-  # fork's code, and always run on a push to main. A fork's code never runs here,
-  # not even after a manual approval, because these jobs get AWS credentials
-  # through OIDC; a maintainer recreates the change on a branch in this
-  # repository instead (see CONTRIBUTING.md). `pull_request_target` reads this
-  # condition from the base branch, so a fork can't change it.
+  # fork's code, and always run on a push to main. A fork's PR runs its own copy
+  # of this file (once a maintainer approves a first-time contributor's run), so
+  # it could drop this condition; what keeps its code from AWS is that GitHub
+  # gives a `pull_request` run from a fork no OIDC token, whatever `permissions`
+  # asks for, and no secrets. A maintainer recreates a fork's change on a branch
+  # in this repository instead (see CONTRIBUTING.md).
+  #
+  # A Dependabot PR (#335 bumped the examples' `next`) does run here. GitHub
+  # gives its `pull_request` run Dependabot secrets only and a read-only token
+  # by default, which `permissions` raises; these jobs use no secrets, only
+  # `vars.AWS_ACCOUNT` and the `id-token: write` each deploy job asks for.
   check-if-should-run:
     runs-on: ubuntu-26.04-arm
     # `github.event_name == 'push'` -> will run after merge to main
     # `head.repo.full_name == github.repository` -> won't run for a PR from a fork
     # `!github.event.pull_request.draft` -> won't run for a draft PR
     # `!contains(github.event.pull_request.labels.*.name, 'skip-e2e-tests')` -> won't run when the PR has label: skip-e2e-tests
-    if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'skip-e2e-tests')) }}
+    if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'skip-e2e-tests')) }}
     steps:
       - run: echo "Workflow should run"
 
@@ -65,8 +72,8 @@ jobs:
       - name: Checkout PR
         uses: actions/checkout@v4
         with:
-          # For pull_request_target, checkout PR head instead of merge commit
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.sha || github.ref }}
+          # The PR head, not the merge commit `pull_request` checks out by default
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
       - uses: ./.github/actions/run-e2e-tests-on-example
         with:
           aws_account: ${{ vars.AWS_ACCOUNT }}
@@ -87,8 +94,8 @@ jobs:
       - name: Checkout PR
         uses: actions/checkout@v4
         with:
-          # For pull_request_target, checkout PR head instead of merge commit
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.sha || github.ref }}
+          # The PR head, not the merge commit `pull_request` checks out by default
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
       - uses: ./.github/actions/run-e2e-tests-on-example
         with:
           aws_account: ${{ vars.AWS_ACCOUNT }}
@@ -105,8 +112,8 @@ jobs:
       - name: Checkout PR
         uses: actions/checkout@v4
         with:
-          # For pull_request_target, checkout PR head instead of merge commit
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.sha || github.ref }}
+          # The PR head, not the merge commit `pull_request` checks out by default
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
       - uses: ./.github/actions/run-e2e-tests-on-example
         with:
           aws_account: ${{ vars.AWS_ACCOUNT }}
@@ -126,8 +133,8 @@ jobs:
       - name: Checkout PR
         uses: actions/checkout@v4
         with:
-          # For pull_request_target, checkout PR head instead of merge commit
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.sha || github.ref }}
+          # The PR head, not the merge commit `pull_request` checks out by default
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
       - uses: ./.github/actions/run-e2e-tests-on-example
         with:
           aws_account: ${{ vars.AWS_ACCOUNT }}
@@ -149,8 +156,8 @@ jobs:
       - name: Checkout PR
         uses: actions/checkout@v4
         with:
-          # For pull_request_target, checkout PR head instead of merge commit
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.sha || github.ref }}
+          # The PR head, not the merge commit `pull_request` checks out by default
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
       - uses: ./.github/actions/run-e2e-tests-on-example
         with:
           aws_account: ${{ vars.AWS_ACCOUNT }}

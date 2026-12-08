@@ -3,6 +3,7 @@ import { ProjenStruct, Struct } from "@mrgrain/jsii-struct-builder";
 import { CdklabsConstructLibrary } from "cdklabs-projen-project-types";
 import { javascript, JsonPatch, ReleasableCommits } from "projen";
 import { LambdaRuntime } from "projen/lib/awscdk";
+import { PullRequestLintTrigger } from "projen/lib/github";
 import { JobStep } from "projen/lib/github/workflows-model";
 import { UpgradeDependenciesSchedule } from "projen/lib/javascript";
 
@@ -177,6 +178,8 @@ const project = new CdklabsConstructLibrary({
       ],
     },
     pullRequestLintOptions: {
+      // See moveAutoApproveToPullRequest.
+      trigger: PullRequestLintTrigger.PULL_REQUEST,
       semanticTitleOptions: {
         types: [
           // see commit types here: https://www.conventionalcommits.org/en/v1.0.0/#summary
@@ -219,6 +222,7 @@ checkBundleSyntax(bundle());
 typeCheckEsmSources();
 updateGitHubWorkflows();
 skipDraftAndForkAutoQueue();
+moveAutoApproveToPullRequest();
 generateStructs();
 updatePackageJson();
 restrictNextValueImports();
@@ -516,6 +520,20 @@ function updateGitHubWorkflows() {
  * ANDed onto whatever condition projen generates (labels, authors), and loud
  * if a projen upgrade renames the workflow or the job, rather than silently
  * bringing back the draft failures or auto-merge for fork PRs.
+ *
+ * auto-queue is the one workflow here on `pull_request_target`, which GitHub
+ * blocks in public repositories unless an Actions event policy allows it; this
+ * repository's policy allows it for auto-queue.yml alone. It needs the trigger
+ * on two kinds of PR: a Dependabot PR, whose `pull_request` runs get no Actions
+ * secrets and so no `PROJEN_GITHUB_TOKEN`, and a PR with a merge conflict, on
+ * which `pull_request` runs nothing. It is safe because the job runs the base
+ * branch's copy of this workflow and none of the PR's code: one `gh pr merge`
+ * on the PR's number. So synth fails here if any job in the workflow, not just
+ * enableAutoQueue, calls a reusable workflow, runs an action (a checkout, say)
+ * or has a `run:` step that fetches code (`gh pr checkout`, `git fetch`,
+ * `git clone`), since nothing else would stop the PR's code from getting the
+ * token. A text screen of `run:` steps, not a proof: it catches what a projen
+ * upgrade would plausibly add, not a deliberately obscured fetch.
  */
 function skipDraftAndForkAutoQueue() {
   const workflow = project.github?.tryFindWorkflow("auto-queue");
@@ -525,11 +543,53 @@ function skipDraftAndForkAutoQueue() {
       "skipDraftAndForkAutoQueue: projen's auto-queue workflow or its enableAutoQueue job is gone",
     );
   }
+  const fetchesCode =
+    /\bgh\s+pr\s+checkout\b|\bgit\s+(fetch|clone|pull|checkout)\b/;
+  for (const [id, each] of Object.entries(workflow.jobs)) {
+    if (
+      !("steps" in each) ||
+      each.steps.some(
+        (step) => step.uses || (step.run && fetchesCode.test(step.run)),
+      )
+    ) {
+      throw new Error(
+        `skipDraftAndForkAutoQueue: auto-queue runs on pull_request_target with PROJEN_GITHUB_TOKEN, so its ${id} job must not run an action, call a reusable workflow or fetch code, any of which could run the PR's code`,
+      );
+    }
+  }
   const queueable =
     "!github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository";
   workflow.updateJob("enableAutoQueue", {
     ...job,
     if: job.if ? `(${job.if}) && ${queueable}` : queueable,
+  });
+}
+
+/**
+ * projen's auto-approve hardcodes `pull_request_target`, which GitHub blocks in
+ * public repositories by default, so its trigger becomes `pull_request` here
+ * (projen's pull-request-lint takes a `trigger` option instead; see
+ * `pullRequestLintOptions`). auto-approve only approves the upgrade bots' PRs,
+ * which come from branches in this repository and get the workflow's write
+ * token under `pull_request`. A fork's PR gets a read-only token, so it does
+ * nothing there. auto-queue stays on `pull_request_target`; see
+ * skipDraftAndForkAutoQueue.
+ *
+ * A file override, projen's public escape hatch, because a workflow's events
+ * are private. It restates projen's event types, so a projen upgrade that
+ * changes them needs the same change here. Loud if a projen upgrade renames the
+ * workflow, rather than silently bringing `pull_request_target` back.
+ */
+function moveAutoApproveToPullRequest() {
+  const file = project.github?.tryFindWorkflow("auto-approve")?.file;
+  if (!file) {
+    throw new Error(
+      "moveAutoApproveToPullRequest: projen's auto-approve workflow is gone",
+    );
+  }
+  file.addDeletionOverride("on.pull_request_target");
+  file.addOverride("on.pull_request", {
+    types: ["labeled", "opened", "synchronize", "reopened", "ready_for_review"],
   });
 }
 
