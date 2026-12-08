@@ -2,7 +2,7 @@ name: Cleanup After Merge
 on:
   pull_request:
     types: [closed]
-  # The sweep: destroys the `pr-N` stacks of every closed PR, for when the
+  # The sweep: deletes the `pr-N` stacks of every closed PR, for when the
   # `closed` run above never happened or failed. GitHub runs no `pull_request`
   # workflow on a PR with a merge conflict, `closed` included, so a PR closed
   # while it conflicts keeps its stacks until this finds them. Daily, because
@@ -14,23 +14,24 @@ on:
 # any in-flight e2e-tests run for this PR instead of destroying the stack while
 # a deploy for the same PR is still creating it (which leaves the recreated
 # stack orphaned until the sweep). The sweep has a group of its own: it covers
-# many PRs, and skips a stack with an operation in progress instead.
+# many PRs, and re-checks each PR and stack just before deleting instead.
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('e2e-tests-{0}', github.event.pull_request.number) || 'cleanup-after-merge-sweep' }}
   cancel-in-progress: false
 permissions: {}
 
 jobs:
-  # Lists what to destroy as `{pr, base, example}`, one per stack. On `closed`,
-  # every example for that PR (`cdk destroy` of a stack that was never deployed
-  # does nothing). On the sweep, each `pr-N-*` stack whose PR is closed or
-  # merged.
+  # Lists what to delete. On `closed`, `{pr, base, example}` for every example
+  # (`cdk destroy` of a stack that was never deployed does nothing), into
+  # `examples`. On the sweep, `{pr, stack}` for each `pr-N-*` stack whose PR is
+  # closed or merged, into `stacks`.
   #
   # A fork's PR is skipped on `closed`: it has no `pr-N` stacks, since
   # e2e-tests.yml never deploys one, and its `pull_request` run gets no OIDC
-  # token to destroy with. Each destroy checks out the PR's base branch, which a
-  # merged PR is already part of, because a closed PR's merge ref can be gone;
-  # the default branch if the base branch is gone too.
+  # token to destroy with. So is a PR into any branch but main, which
+  # e2e-tests.yml doesn't deploy either; one retargeted after a deploy is left
+  # to the sweep. `destroy` checks out main, which a merged PR is already part
+  # of, because a closed PR's merge ref can be gone.
   find-stacks:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
@@ -38,7 +39,8 @@ jobs:
       id-token: write
       pull-requests: read
     outputs:
-      targets: ${{ steps.find.outputs.targets }}
+      examples: ${{ steps.find.outputs.examples }}
+      stacks: ${{ steps.find.outputs.stacks }}
     steps:
       - if: github.event_name != 'pull_request'
         uses: aws-actions/configure-aws-credentials@v4.2.1
@@ -51,7 +53,6 @@ jobs:
           EVENT: ${{ github.event_name }}
           PR: ${{ github.event.pull_request.number }}
           BASE: ${{ github.event.pull_request.base.ref }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           # Stack name suffix -> example directory, as e2e-tests.yml deploys them.
           declare -A EXAMPLES=(
@@ -61,84 +62,142 @@ jobs:
             [rgnl-cntnrs]=regional-containers
             [rgnl-fns]=regional-functions
           )
-          targets='[]'
-          add() {
-            targets="$(jq -c --arg pr "$1" --arg base "$2" --arg example "$3" \
-              '. + [{pr: $pr, base: $base, example: $example}]' <<<"$targets")"
-          }
+          examples='[]'
+          stacks='[]'
           if [ "$EVENT" = pull_request ]; then
-            for example in "${EXAMPLES[@]}"; do add "$PR" "$BASE" "$example"; done
+            if [ "$BASE" = main ]; then
+              for example in "${EXAMPLES[@]}"; do
+                examples="$(jq -c --arg pr "$PR" --arg example "$example" \
+                  '. + [{pr: $pr, example: $example}]' <<<"$examples")"
+              done
+            else
+              echo "PR #$PR is into $BASE, which e2e-tests.yml doesn't deploy"
+            fi
           else
             # Read up front, so that a failed listing fails the job rather than
             # finding nothing.
-            stacks="$(aws cloudformation describe-stacks --query 'Stacks[].[StackName, StackStatus]' --output text)"
-            declare -A STATE BASES
+            listing="$(aws cloudformation describe-stacks --query 'Stacks[].[StackName, StackStatus]' --output text)"
+            declare -A STATE
             while read -r name status; do
               [[ "$name" =~ ^pr-([0-9]+)-(.+)$ ]] || continue
               pr="${BASH_REMATCH[1]}"
-              example="${EXAMPLES[${BASH_REMATCH[2]}]:-}"
-              [ -n "$example" ] || continue
-              # Someone is using it; the next sweep gets it.
-              case "$status" in *_IN_PROGRESS)
-                echo "keeping $name - $status"
-                continue
-                ;;
+              [ -n "${EXAMPLES[${BASH_REMATCH[2]}]:-}" ] || continue
+              # Someone is using it; the next sweep gets it. Not a change set
+              # that was never executed (a cancelled or failed deploy), which
+              # never settles by itself.
+              case "$status" in
+                REVIEW_IN_PROGRESS) ;;
+                *_IN_PROGRESS)
+                  echo "keeping $name - $status"
+                  continue
+                  ;;
               esac
               if [ -z "${STATE[$pr]:-}" ]; then
-                if info="$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json state,baseRefName --jq '.state + " " + .baseRefName')"; then
-                  STATE[$pr]="${info%% *}"
-                  base="${info#* }"
-                  gh api "repos/$GITHUB_REPOSITORY/branches/$base" --silent 2>/dev/null || base="$DEFAULT_BRANCH"
-                  BASES[$pr]="$base"
-                else
-                  STATE[$pr]=UNKNOWN
-                fi
+                STATE[$pr]="$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json state --jq .state)" || STATE[$pr]=UNKNOWN
               fi
               case "${STATE[$pr]}" in
-                CLOSED | MERGED) add "$pr" "${BASES[$pr]}" "$example" ;;
+                CLOSED | MERGED)
+                  stacks="$(jq -c --arg pr "$pr" --arg stack "$name" \
+                    '. + [{pr: $pr, stack: $stack}]' <<<"$stacks")"
+                  ;;
                 *) echo "keeping $name - PR #$pr is ${STATE[$pr]}" ;;
               esac
-            done <<<"$stacks"
+            done <<<"$listing"
+            # GitHub's matrix limit. The rest wait for the next sweep.
+            if [ "$(jq length <<<"$stacks")" -gt 256 ]; then
+              echo "$(jq length <<<"$stacks") stacks to delete; deleting 256 now, the rest on the next sweep"
+              stacks="$(jq -c '.[:256]' <<<"$stacks")"
+            fi
           fi
-          echo "to destroy: $targets"
-          echo "targets=$targets" >>"$GITHUB_OUTPUT"
+          echo "examples to destroy: $examples"
+          echo "stacks to delete: $stacks"
+          echo "examples=$examples" >>"$GITHUB_OUTPUT"
+          echo "stacks=$stacks" >>"$GITHUB_OUTPUT"
 
+  # On `closed`: `cdk destroy` each example, synthesized from main.
   destroy:
     needs: find-stacks
-    if: needs.find-stacks.outputs.targets != '[]'
+    if: needs.find-stacks.outputs.examples != '[]'
     name: Destroy pr-${{ matrix.target.pr }} ${{ matrix.target.example }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
-      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(needs.find-stacks.outputs.targets) }}
+        target: ${{ fromJSON(needs.find-stacks.outputs.examples) }}
     env:
       ENV: pr-${{ matrix.target.pr }}
     steps:
-      # A sweep target's PR may have been reopened since it was listed, and
-      # e2e-tests.yml be deploying into the stack again.
-      - id: state
-        if: github.event_name != 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ matrix.target.pr }}
-        run: echo "state=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json state --jq .state)" >>"$GITHUB_OUTPUT"
-      - if: steps.state.outputs.state != 'OPEN'
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.target.base }}
-      - if: steps.state.outputs.state != 'OPEN'
-        uses: ./.github/actions/setup-base
+          ref: main
+      - uses: ./.github/actions/setup-base
         with:
           aws_account: ${{ vars.AWS_ACCOUNT }}
-      - if: steps.state.outputs.state != 'OPEN'
-        name: Destroy
+      - name: Destroy
         env:
           EXAMPLE: ${{ matrix.target.example }}
         run: cd "examples/$EXAMPLE" && pnpm run destroy:ci
         # A stack that fails to delete is still there tomorrow, for the sweep.
         continue-on-error: true
+
+  # On the sweep: delete each listed stack by name, as `cdk destroy` would for
+  # these single-stack apps, but with no checkout, install or synth. That keeps
+  # the time between the re-check below and the delete to seconds, rather than
+  # the minutes in which a reopened PR's e2e-tests run (another concurrency
+  # group) could start deploying into the stack. No continue-on-error: the
+  # sweep is the last fallback, so a stack it can't delete fails the run.
+  delete:
+    needs: find-stacks
+    if: needs.find-stacks.outputs.stacks != '[]'
+    name: Delete ${{ matrix.target.stack }}
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      pull-requests: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.find-stacks.outputs.stacks) }}
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4.2.1
+        with:
+          aws-region: us-east-1
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT }}:role/GitHubActionRole
+      - name: Delete
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ matrix.target.pr }}
+          STACK: ${{ matrix.target.stack }}
+        run: |
+          # The listing can be minutes old: re-read the PR, which may have been
+          # reopened, and the stack, which its e2e-tests run may be deploying.
+          # Either read failing fails the job, rather than deleting.
+          state="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json state --jq .state)"
+          case "$state" in
+            CLOSED | MERGED) ;;
+            *)
+              echo "keeping $STACK - PR #$PR is $state"
+              exit 0
+              ;;
+          esac
+          if ! status="$(aws cloudformation describe-stacks --stack-name "$STACK" \
+            --query 'Stacks[0].StackStatus' --output text 2>"$RUNNER_TEMP/err")"; then
+            if grep -q 'does not exist' "$RUNNER_TEMP/err"; then
+              echo "$STACK is already gone"
+              exit 0
+            fi
+            cat "$RUNNER_TEMP/err" >&2
+            exit 1
+          fi
+          case "$status" in
+            REVIEW_IN_PROGRESS) ;;
+            *_IN_PROGRESS)
+              echo "keeping $STACK - $status"
+              exit 0
+              ;;
+          esac
+          aws cloudformation delete-stack --stack-name "$STACK"
+          aws cloudformation wait stack-delete-complete --stack-name "$STACK"

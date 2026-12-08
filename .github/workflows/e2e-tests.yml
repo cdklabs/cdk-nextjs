@@ -43,6 +43,11 @@ jobs:
   # gives a `pull_request` run from a fork no OIDC token, whatever `permissions`
   # asks for, and no secrets. A maintainer recreates a fork's change on a branch
   # in this repository instead (see CONTRIBUTING.md).
+  #
+  # A Dependabot PR (#335 bumped the examples' `next`) does run here. GitHub
+  # gives its `pull_request` run Dependabot secrets only and a read-only token
+  # by default, which `permissions` raises; these jobs use no secrets, only
+  # `vars.AWS_ACCOUNT` and the `id-token: write` each deploy job asks for.
   check-if-should-run:
     runs-on: ubuntu-26.04-arm
     # `github.event_name == 'push'` -> will run after merge to main

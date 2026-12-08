@@ -528,9 +528,12 @@ function updateGitHubWorkflows() {
  * secrets and so no `PROJEN_GITHUB_TOKEN`, and a PR with a merge conflict, on
  * which `pull_request` runs nothing. It is safe because the job runs the base
  * branch's copy of this workflow and none of the PR's code: one `gh pr merge`
- * on the PR's number. So a job that runs an action (a checkout, say) or calls
- * a reusable workflow fails synth here, since nothing else would stop it from
- * getting the token.
+ * on the PR's number. So synth fails here if any job in the workflow, not just
+ * enableAutoQueue, calls a reusable workflow, runs an action (a checkout, say)
+ * or has a `run:` step that fetches code (`gh pr checkout`, `git fetch`,
+ * `git clone`), since nothing else would stop the PR's code from getting the
+ * token. A text screen of `run:` steps, not a proof: it catches what a projen
+ * upgrade would plausibly add, not a deliberately obscured fetch.
  */
 function skipDraftAndForkAutoQueue() {
   const workflow = project.github?.tryFindWorkflow("auto-queue");
@@ -540,10 +543,19 @@ function skipDraftAndForkAutoQueue() {
       "skipDraftAndForkAutoQueue: projen's auto-queue workflow or its enableAutoQueue job is gone",
     );
   }
-  if (!("steps" in job) || job.steps.some((step) => step.uses)) {
-    throw new Error(
-      "skipDraftAndForkAutoQueue: auto-queue runs on pull_request_target with PROJEN_GITHUB_TOKEN, so it must not run an action or a reusable workflow, which could check out the PR's code",
-    );
+  const fetchesCode =
+    /\bgh\s+pr\s+checkout\b|\bgit\s+(fetch|clone|pull|checkout)\b/;
+  for (const [id, each] of Object.entries(workflow.jobs)) {
+    if (
+      !("steps" in each) ||
+      each.steps.some(
+        (step) => step.uses || (step.run && fetchesCode.test(step.run)),
+      )
+    ) {
+      throw new Error(
+        `skipDraftAndForkAutoQueue: auto-queue runs on pull_request_target with PROJEN_GITHUB_TOKEN, so its ${id} job must not run an action, call a reusable workflow or fetch code, any of which could run the PR's code`,
+      );
+    }
   }
   const queueable =
     "!github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository";
