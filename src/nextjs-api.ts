@@ -197,6 +197,16 @@ export class NextjsApi extends Construct {
    * 403s.
    */
   private readonly groupParentResources: IResource[] = [];
+  /**
+   * With a `basePath`, the resources above it: the root and, for a nested one,
+   * each segment before the last. Without a method and a `{proxy+}` here, a
+   * path outside the base path matches no resource and API Gateway answers it
+   * itself with a 403 "Missing Authentication Token", where `next start`
+   * answers 404 (and runs `basePath: false` redirects, rewrites and
+   * middleware). Empty without a `basePath`, where the base resource is the
+   * root.
+   */
+  private readonly aboveBasePathResources: IResource[] = [];
   private readonly props: NextjsApiProps;
   private staticIntegrationRole: IRole;
 
@@ -332,12 +342,10 @@ export class NextjsApi extends Construct {
     if (!normalized) {
       return this.api.root;
     }
-    return normalized
-      .split("/")
-      .reduce<IResource>(
-        (parent, segment) => parent.addResource(segment),
-        this.api.root,
-      );
+    return normalized.split("/").reduce<IResource>((parent, segment) => {
+      this.aboveBasePathResources.push(parent);
+      return parent.addResource(segment);
+    }, this.api.root);
   }
 
   private createStaticIntegrationRole() {
@@ -683,6 +691,17 @@ export class NextjsApi extends Construct {
     }
     const proxyResource = this.baseResource.addResource("{proxy+}");
     proxyResource.addMethod("ANY", streamingIntegration);
+    // Paths outside the base path go to Next.js too, which answers them as
+    // `next start` does. A literal segment beats `{proxy+}`, so this catch-all
+    // doesn't take the base path's own requests.
+    for (const resource of this.aboveBasePathResources) {
+      resource.addMethod("ANY", streamingIntegration);
+    }
+    if (this.aboveBasePathResources.length) {
+      this.api.root
+        .addResource("{proxy+}")
+        .addMethod("ANY", streamingIntegration);
+    }
   }
 }
 

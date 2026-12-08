@@ -450,6 +450,76 @@ describe("NextjsApi", () => {
 
       expect(pathParts()).toContain("base");
     });
+
+    // The resource tree starts at the base path, so without these a path
+    // outside it matches no resource, and API Gateway answers 403 "Missing
+    // Authentication Token" where `next start` answers 404.
+    describe("paths outside it", () => {
+      /** Logical ID of the resource with this path part, or the root's. */
+      function resourceRef(pathPart: string, parentRef: unknown) {
+        const [logicalId] = Object.entries(
+          Template.fromStack(stack).findResources("AWS::ApiGateway::Resource"),
+        ).find(
+          ([, resource]) =>
+            resource.Properties.PathPart === pathPart &&
+            JSON.stringify(resource.Properties.ParentId) ===
+              JSON.stringify(parentRef),
+        )!;
+        return { Ref: logicalId };
+      }
+      const rootRef = {
+        "Fn::GetAtt": [
+          expect.stringMatching(/^NextjsApiRestApi/),
+          "RootResourceId",
+        ],
+      };
+      function rootRefIn(): unknown {
+        const methods = Template.fromStack(stack).findResources(
+          "AWS::ApiGateway::Method",
+        );
+        return Object.values(methods)
+          .map((method) => method.Properties.ResourceId)
+          .find((id) => id["Fn::GetAtt"]?.[1] === "RootResourceId");
+      }
+      function serverMethodOn(resourceId: unknown) {
+        Template.fromStack(stack).hasResourceProperties(
+          "AWS::ApiGateway::Method",
+          {
+            HttpMethod: "ANY",
+            ResourceId: resourceId,
+            Integration: Match.objectLike({ Type: "AWS_PROXY" }),
+          },
+        );
+      }
+
+      it("sends the root and a catch-all under it to the server function", () => {
+        createApiWithBasePath("/base");
+
+        const root = rootRefIn();
+        expect(root).toEqual(rootRef);
+        serverMethodOn(root);
+        serverMethodOn(resourceRef("{proxy+}", root));
+      });
+
+      it("sends each segment above a nested basePath to it too", () => {
+        createApiWithBasePath("/team/app");
+
+        const root = rootRefIn();
+        serverMethodOn(root);
+        serverMethodOn(resourceRef("{proxy+}", root));
+        serverMethodOn(resourceRef("team", root));
+      });
+
+      it("adds nothing above the tree without a basePath", () => {
+        createApiWithBasePath("");
+
+        // One catch-all, the base resource's, which is the root.
+        expect(pathParts().filter((part) => part === "{proxy+}")).toHaveLength(
+          // _next/static/{proxy+} and the root's.
+          2,
+        );
+      });
+    });
   });
 
   describe("url", () => {
