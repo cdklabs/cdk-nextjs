@@ -804,6 +804,12 @@ function updatePackageJson() {
       sharp: "^0.35.5",
       "source-map-js": "^1.2.2",
       "handlebars@4": "^4.7.10",
+      "cross-spawn@7": "^7.1.2",
+      "minimatch@11": "^11.0.12",
+      "fast-xml-parser@5": "^5.12.1",
+      // jest 29 pins glob 7, which has no patched release; jest only calls
+      // `glob.sync`, which glob 9+ still exports.
+      "glob@7": "^14.0.6",
     }),
   );
   packageJson?.patch(JsonPatch.add("/packageManager", `pnpm@${pnpmVersion}`));
