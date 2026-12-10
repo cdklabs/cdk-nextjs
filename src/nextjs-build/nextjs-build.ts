@@ -335,8 +335,8 @@ export class NextjsBuild extends Construct {
 
     // Deliberately outside the `skipBuild` gate. The patch is a property of
     // *serving* through CloudFront, not of who ran `next build`: without it
-    // every POST with a body is rejected by the Lambda Function URL before it
-    // reaches the app (see `patchFetchInClientJs`). Running it only inside
+    // every request with a body is rejected by the Lambda Function URL before
+    // it reaches the app (see `patchFetchInClientJs`). Running it only inside
     // `runNextBuild` meant `skipBuild: true` silently shipped an app whose
     // server actions and POST route handlers all returned 403.
     //
@@ -719,9 +719,10 @@ export class NextjsBuild extends Construct {
    * Prepend `patch-fetch.js` to the client entrypoint chunks, for
    * `NextjsGlobalFunctions` only.
    *
-   * This is what makes POST work at all on that type. CloudFront reaches the
-   * server through a Lambda Function URL with `AuthType: AWS_IAM`, signed by an
-   * origin access control, and AWS documents the consequence: "If you use PUT or
+   * This is what makes a request body work at all on that type, whatever the
+   * method. CloudFront reaches the server through a Lambda Function URL with
+   * `AuthType: AWS_IAM`, signed by an origin access control, and AWS documents
+   * the consequence (PATCH and DELETE bodies included): "If you use PUT or
    * POST methods with your Lambda function URL, your users must compute the
    * SHA256 of the body and include the payload hash value of the request body in
    * the `x-amz-content-sha256` header when sending the request to CloudFront.
@@ -729,8 +730,8 @@ export class NextjsBuild extends Construct {
    *
    * CloudFront signs GETs itself (empty-body hash) but will not hash a body, and
    * a browser has no way to add that header on its own, so an unpatched app
-   * answers every server action, form submission and POST route handler with
-   * `403 InvalidSignatureException` before the request reaches Next.js. The
+   * answers every server action, form submission and route handler sent a body
+   * with `403 InvalidSignatureException` before the request reaches Next.js. The
    * patch installs `fetch`/`XMLHttpRequest` wrappers that compute the hash.
    *
    * @see https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-lambda.html

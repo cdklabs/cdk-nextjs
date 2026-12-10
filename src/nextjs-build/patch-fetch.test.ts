@@ -9,10 +9,56 @@ function sha256(input: string | ArrayBuffer | Uint8Array) {
   return createHash("sha256").update(buffer).digest("hex");
 }
 
+/**
+ * Just enough of `XMLHttpRequest` for the patch: the `OPENED` check `send`
+ * makes, the headers set (appended, as XHR appends a repeated one), and when
+ * the real `send` and `abort` ran. `sent` resolves with the body the real
+ * `send` was given, for a send the patch defers to hash its body first.
+ */
 class FakeXMLHttpRequest {
-  open(_method: string, _url: string) {}
-  send(_body?: unknown) {}
-  setRequestHeader(_name: string, _value: string) {}
+  readyState = 0;
+  requestHeaders: Array<[string, string]> = [];
+  calls: string[] = [];
+  sentBody: unknown;
+  sent: Promise<unknown>;
+  private resolveSent!: (body: unknown) => void;
+
+  constructor() {
+    this.sent = new Promise((resolve) => (this.resolveSent = resolve));
+  }
+
+  open(_method: string, _url: string, _async?: boolean) {
+    this.readyState = 1;
+  }
+
+  send(body?: unknown) {
+    if (this.readyState !== 1 || this.calls.includes("send")) {
+      throw new DOMException("not opened", "InvalidStateError");
+    }
+    this.calls.push("send");
+    this.sentBody = body;
+    this.resolveSent(body);
+  }
+
+  abort() {
+    this.calls.push("abort");
+    this.readyState = 0;
+  }
+
+  setRequestHeader(name: string, value: string) {
+    this.requestHeaders.push([name.toLowerCase(), value]);
+  }
+
+  header(name: string) {
+    return this.requestHeaders
+      .filter(([header]) => header === name)
+      .map(([, value]) => value);
+  }
+}
+
+/** Lets a deferred (hashing) send finish, or show that it never comes. */
+function settle() {
+  return new Promise((resolve) => setTimeout(resolve, 50));
 }
 
 /**
@@ -26,6 +72,7 @@ function installScope({ withWindow = true, withXhr = true } = {}) {
   (global as any).location = {
     href: "https://example.com/",
     hostname: "example.com",
+    origin: "https://example.com",
   };
   if (withXhr) (global as any).XMLHttpRequest = FakeXMLHttpRequest;
   if (withWindow) (global as any).window = global;
@@ -290,6 +337,162 @@ describe("patch-fetch", () => {
 
       expect(capturedInit!.headers).toBeUndefined();
     });
+
+    test("passes the same host on another port through, as another origin", async () => {
+      // Cross-origin, so the header would have to be allowed by that server's
+      // CORS preflight.
+      await (global as any).window.fetch("https://example.com:8443/api", {
+        method: "DELETE",
+        body: "not ours",
+      });
+
+      expect(capturedInit!.headers).toBeUndefined();
+    });
+
+    test.each(["DELETE", "OPTIONS", "PATCH"])(
+      "passes a bodiless %s through untouched, in the caller's task",
+      (method) => {
+        const init = { method, keepalive: true };
+        // Not awaited: a `keepalive` fetch from `pagehide` has to reach the
+        // real `fetch` before the page unloads, so before any `await`.
+        void (global as any).window.fetch("https://example.com/api/lock", init);
+
+        expect(originalFetch).toHaveBeenCalledWith(
+          "https://example.com/api/lock",
+          init,
+        );
+      },
+    );
+
+    test("signs a keepalive request with a body in the caller's task", () => {
+      void (global as any).window.fetch("https://example.com/api/lock", {
+        method: "DELETE",
+        body: '{"id":42}',
+        keepalive: true,
+      });
+
+      expect(originalFetch).toHaveBeenCalledTimes(1);
+      const headers = capturedInit!.headers as Headers;
+      expect(headers.get("x-amz-content-sha256")).toBe(sha256('{"id":42}'));
+      expect(capturedInit!.keepalive).toBe(true);
+    });
+
+    test("keeps a hash the caller set, and leaves the request alone", async () => {
+      // Not the hash of the body: what matters is that it isn't replaced.
+      const headers = { "x-amz-content-sha256": "theirs" };
+      const init = { method: "PATCH", headers, body: "{}" };
+
+      await (global as any).window.fetch("https://example.com/api", init);
+
+      expect(capturedInit).toBe(init);
+      expect(init.headers).toBe(headers);
+      expect(headers).toEqual({ "x-amz-content-sha256": "theirs" });
+    });
+
+    test("keeps a content type the caller set for a FormData body", async () => {
+      const formData = new FormData();
+      formData.append("field", "value");
+
+      await (global as any).window.fetch("https://example.com/api", {
+        method: "POST",
+        headers: { "content-type": "multipart/form-data; boundary=theirs" },
+        body: formData,
+      });
+
+      const headers = capturedInit!.headers as Headers;
+      expect(headers.get("content-type")).toBe(
+        "multipart/form-data; boundary=theirs",
+      );
+    });
+
+    test("leaves the caller's init as it was, so it can be reused", async () => {
+      const formData = new FormData();
+      formData.append("field", "value");
+      const headers = { "x-csrf": "t1" };
+      const init = { method: "DELETE", headers, body: formData };
+
+      await (global as any).window.fetch("https://example.com/api/1", init);
+      headers["x-csrf"] = "t2";
+      await (global as any).window.fetch("https://example.com/api/2", init);
+
+      expect(init.headers).toBe(headers);
+      expect(init.body).toBe(formData);
+      const sent = originalFetch.mock.calls[1][1] as RequestInit;
+      expect((sent.headers as Headers).get("x-csrf")).toBe("t2");
+    });
+
+    test("signs a stream body over the bytes it carries, and sends those", async () => {
+      const stream = new Blob(["streamed contents"]).stream();
+
+      await (global as any).window.fetch("https://example.com/api", {
+        method: "PUT",
+        body: stream,
+        duplex: "half",
+      });
+
+      const sent = capturedInit!.body as Uint8Array;
+      expect(sent).toBeInstanceOf(Uint8Array);
+      expect(Buffer.from(sent).toString()).toBe("streamed contents");
+      const headers = capturedInit!.headers as Headers;
+      expect(headers.get("x-amz-content-sha256")).toBe(
+        sha256("streamed contents"),
+      );
+    });
+
+    test("signs a body too large to hash in the caller's task", async () => {
+      const body = "x".repeat(200 * 1024);
+
+      await (global as any).window.fetch("https://example.com/api", {
+        method: "POST",
+        body,
+      });
+
+      const headers = capturedInit!.headers as Headers;
+      expect(headers.get("x-amz-content-sha256")).toBe(sha256(body));
+      expect(capturedInit!.body).toBe(body);
+    });
+
+    test.each([0, 1, 55, 56, 63, 64, 65, 1000])(
+      "hashes a %i-byte body as SHA-256 does",
+      async (length) => {
+        // Around the 56- and 64-byte padding boundaries of the in-task hash.
+        const body = new Uint8Array(length).map((_, i) => (i * 31 + 7) % 256);
+
+        await (global as any).window.fetch("https://example.com/api", {
+          method: "POST",
+          body,
+        });
+
+        const headers = capturedInit!.headers as Headers;
+        expect(headers.get("x-amz-content-sha256")).toBe(sha256(body));
+      },
+    );
+
+    test("keeps the method and body of a Request passed as init", async () => {
+      const asInit = new Request("https://example.com/elsewhere", {
+        method: "PUT",
+        body: "from the request",
+      });
+
+      await (global as any).window.fetch("https://example.com/api", asInit);
+
+      expect(capturedInit!.method).toBe("PUT");
+      const headers = capturedInit!.headers as Headers;
+      expect(headers.get("x-amz-content-sha256")).toBe(
+        sha256("from the request"),
+      );
+    });
+
+    test("rejects, not throws, on a URL the real fetch would reject", async () => {
+      let result: Promise<unknown> | undefined;
+      expect(() => {
+        result = (global as any).window.fetch("http://[bad", {
+          method: "POST",
+          body: "x",
+        });
+      }).not.toThrow();
+      await expect(result).rejects.toThrow();
+    });
   });
 
   describe("XMLHttpRequest", () => {
@@ -300,7 +503,7 @@ describe("patch-fetch", () => {
       const xhr = new (global as any).window.XMLHttpRequest();
       xhr.setRequestHeader = setRequestHeader;
       xhr.open("POST", "https://example.com/api");
-      await xhr.send(params);
+      xhr.send(params);
 
       expect(setRequestHeader).toHaveBeenCalledWith(
         "x-amz-content-sha256",
@@ -318,7 +521,7 @@ describe("patch-fetch", () => {
       const xhr = new (global as any).window.XMLHttpRequest();
       xhr.setRequestHeader = setRequestHeader;
       xhr.open("PUT", "https://example.com/api");
-      await xhr.send("raw text body");
+      xhr.send("raw text body");
 
       expect(setRequestHeader).toHaveBeenCalledWith(
         "x-amz-content-sha256",
@@ -334,7 +537,7 @@ describe("patch-fetch", () => {
         const xhr = new (global as any).window.XMLHttpRequest();
         xhr.setRequestHeader = setRequestHeader;
         xhr.open(method, "https://example.com/api");
-        await xhr.send('{"done":true}');
+        xhr.send('{"done":true}');
 
         expect(setRequestHeader).toHaveBeenCalledWith(
           "x-amz-content-sha256",
@@ -349,7 +552,7 @@ describe("patch-fetch", () => {
       const xhr = new (global as any).window.XMLHttpRequest();
       xhr.setRequestHeader = setRequestHeader;
       xhr.open("GET", "https://example.com/api");
-      await xhr.send("should not be hashed");
+      xhr.send("should not be hashed");
 
       expect(setRequestHeader).not.toHaveBeenCalled();
     });
@@ -360,7 +563,7 @@ describe("patch-fetch", () => {
       const xhr = new (global as any).window.XMLHttpRequest();
       xhr.setRequestHeader = setRequestHeader;
       xhr.open("POST", "https://other-origin.com/api");
-      await xhr.send("should not be hashed");
+      xhr.send("should not be hashed");
 
       expect(setRequestHeader).not.toHaveBeenCalled();
     });
@@ -372,7 +575,8 @@ describe("patch-fetch", () => {
         const xhr = new (global as any).window.XMLHttpRequest();
         xhr.setRequestHeader = setRequestHeader;
         xhr.open("POST", "https://example.com/api");
-        await xhr.send(body);
+        xhr.send(body);
+        await xhr.sent;
 
         expect(setRequestHeader).toHaveBeenCalledWith(
           "x-amz-content-sha256",
@@ -391,7 +595,8 @@ describe("patch-fetch", () => {
       const xhr = new (global as any).window.XMLHttpRequest();
       xhr.setRequestHeader = setRequestHeader;
       xhr.open("POST", "https://example.com/api");
-      await xhr.send(form);
+      xhr.send(form);
+      await xhr.sent;
 
       const sent = send.mock.calls[0][0] as Uint8Array;
       expect(sent).toBeInstanceOf(Uint8Array);
@@ -415,9 +620,151 @@ describe("patch-fetch", () => {
       const xhr = new (global as any).window.XMLHttpRequest();
       xhr.setRequestHeader = setRequestHeader;
       xhr.open("POST", "https://example.com/api");
-      await xhr.send();
+      xhr.send();
 
       expect(setRequestHeader).not.toHaveBeenCalled();
+    });
+
+    test("does not hash a bodiless DELETE", () => {
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.open("DELETE", "https://example.com/api/1");
+      xhr.send();
+
+      expect(xhr.calls).toEqual(["send"]);
+      expect(xhr.requestHeaders).toEqual([]);
+    });
+
+    test("does not hash for the same host on another port", async () => {
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.open("PATCH", "https://example.com:8443/api");
+      xhr.send("{}");
+      await xhr.sent;
+
+      expect(xhr.requestHeaders).toEqual([]);
+    });
+
+    test("keeps a hash the caller set, rather than appending a second", async () => {
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.open("PATCH", "https://example.com/api");
+      xhr.setRequestHeader("X-Amz-Content-Sha256", sha256("{}"));
+      xhr.send("{}");
+      await xhr.sent;
+
+      expect(xhr.header("x-amz-content-sha256")).toEqual([sha256("{}")]);
+    });
+
+    test("keeps a content type the caller set for a FormData body", async () => {
+      const form = new FormData();
+      form.append("name", "value");
+
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.open("POST", "https://example.com/api");
+      xhr.setRequestHeader("content-type", "multipart/form-data; boundary=x");
+      xhr.send(form);
+      await xhr.sent;
+
+      expect(xhr.header("content-type")).toEqual([
+        "multipart/form-data; boundary=x",
+      ]);
+      expect(xhr.header("x-amz-content-sha256")).toEqual([
+        sha256(xhr.sentBody as Uint8Array),
+      ]);
+    });
+
+    test("forgets the caller's headers on a re-open", () => {
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.open("POST", "https://example.com/api");
+      xhr.setRequestHeader("x-amz-content-sha256", "stale");
+      xhr.open("POST", "https://example.com/api");
+      xhr.send("body");
+
+      // The fake keeps every header set; a real XHR's `open` clears them.
+      expect(xhr.header("x-amz-content-sha256")).toEqual([
+        "stale",
+        sha256("body"),
+      ]);
+    });
+
+    test("sends a string body in the caller's task", () => {
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.open("PATCH", "https://example.com/api");
+      xhr.send('{"a":1}');
+
+      expect(xhr.calls).toEqual(["send"]);
+      expect(xhr.header("x-amz-content-sha256")).toEqual([sha256('{"a":1}')]);
+    });
+
+    test("signs a synchronous request before send returns", () => {
+      const body = "x".repeat(200 * 1024);
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.open("PATCH", "https://example.com/api", false);
+      xhr.send(body);
+
+      expect(xhr.calls).toEqual(["send"]);
+      expect(xhr.header("x-amz-content-sha256")).toEqual([sha256(body)]);
+    });
+
+    test("sends a synchronous request with a Blob body at once, unsigned", () => {
+      const blob = new Blob(["bytes"]);
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.open("POST", "https://example.com/api", false);
+      xhr.send(blob);
+
+      expect(xhr.calls).toEqual(["send"]);
+      expect(xhr.sentBody).toBe(blob);
+      expect(xhr.requestHeaders).toEqual([]);
+    });
+
+    test("signs a body too large to hash in the caller's task", async () => {
+      const body = "y".repeat(200 * 1024);
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.open("POST", "https://example.com/api");
+      xhr.send(body);
+
+      expect(xhr.calls).toEqual([]);
+      expect(await xhr.sent).toBe(body);
+      expect(xhr.header("x-amz-content-sha256")).toEqual([sha256(body)]);
+    });
+
+    test("throws InvalidStateError from send before open, as XHR does", () => {
+      const xhr = new (global as any).window.XMLHttpRequest();
+      // Never opened, so the URL is empty, which resolves to this origin.
+      expect(() => xhr.send(new Blob(["bytes"]))).toThrow(
+        expect.objectContaining({ name: "InvalidStateError" }),
+      );
+    });
+
+    test("throws InvalidStateError on a second send while the first is hashing", () => {
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.open("POST", "https://example.com/api");
+      xhr.send(new Blob(["bytes"]));
+
+      expect(() => xhr.send(new Blob(["bytes"]))).toThrow(
+        expect.objectContaining({ name: "InvalidStateError" }),
+      );
+    });
+
+    test("aborts a send that is still hashing, with the events an abort fires", async () => {
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.open("POST", "https://example.com/api");
+      xhr.send(new Blob(["bytes"]));
+      xhr.abort();
+      await settle();
+
+      // Sent then aborted at once, and not sent again once the hash is done.
+      expect(xhr.calls).toEqual(["send", "abort"]);
+    });
+
+    test("drops a send that is still hashing when the request is re-opened", async () => {
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.open("POST", "https://example.com/api");
+      xhr.send(new Blob(["first"]));
+      xhr.open("POST", "https://example.com/api");
+      xhr.send("second");
+      await settle();
+
+      expect(xhr.calls).toEqual(["send"]);
+      expect(xhr.sentBody).toBe("second");
     });
   });
 });

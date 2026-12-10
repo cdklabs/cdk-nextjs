@@ -131,10 +131,25 @@ test.describe("request methods", () => {
         });
         const patched = await fetch(url, init("PATCH"));
         const deleted = await fetch(url, init("DELETE"));
+        // XHR takes a different path through the patch (it hashes in `send`),
+        // and is what axios sends with.
+        const xhrPatch = await new Promise<{ status: number; text: string }>(
+          (resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            xhr.open("PATCH", url);
+            xhr.setRequestHeader("content-type", "text/plain");
+            xhr.onload = () =>
+              resolve({ status: xhr.status, text: xhr.responseText });
+            xhr.onerror = () => reject(new Error("XHR PATCH failed"));
+            xhr.send(body);
+          },
+        );
         return {
           patchStatus: patched.status,
           patchJson: (await patched.json()) as EchoedBody,
           deleteStatus: deleted.status,
+          xhrPatchStatus: xhrPatch.status,
+          xhrPatchJson: JSON.parse(xhrPatch.text) as EchoedBody,
         };
       },
       { url: echoUrl(baseURL), body: BODY },
@@ -145,6 +160,28 @@ test.describe("request methods", () => {
     expect(result.patchJson.bodyLength).toBe(EXPECTED_LENGTH);
     expect(result.patchJson.bodySha256).toBe(EXPECTED_SHA256);
     expect(result.deleteStatus).toBe(204);
+    expect(result.xhrPatchStatus).toBe(200);
+    expect(result.xhrPatchJson.bodySha256).toBe(EXPECTED_SHA256);
+  });
+
+  test("accepts a bodiless DELETE and OPTIONS sent by the page", async ({
+    page,
+    baseURL,
+  }) => {
+    // The patch leaves these alone: no body, so no `x-amz-content-sha256`,
+    // and nothing to wait for before the real `fetch`. CloudFront signs a
+    // bodiless request itself, so they reach the handler. The raw-request
+    // case below ("answers OPTIONS and DELETE") never loads the patch, so
+    // only an in-page request covers its pass-through.
+    await page.goto("./", { waitUntil: "load" });
+
+    const statuses = await page.evaluate(async (url) => {
+      const deleted = await fetch(url, { method: "DELETE" });
+      const options = await fetch(url, { method: "OPTIONS" });
+      return { deleted: deleted.status, options: options.status };
+    }, echoUrl(baseURL));
+
+    expect(statuses).toEqual({ deleted: 204, options: 204 });
   });
 
   test("rejects an unsigned POST at the edge", async ({ request }) => {
