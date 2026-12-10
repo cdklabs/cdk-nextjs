@@ -722,7 +722,8 @@ export class NextjsBuild extends Construct {
    * This is what makes a request body work at all on that type, whatever the
    * method. CloudFront reaches the server through a Lambda Function URL with
    * `AuthType: AWS_IAM`, signed by an origin access control, and AWS documents
-   * the consequence (PATCH and DELETE bodies included): "If you use PUT or
+   * the consequence (PATCH bodies included; a DELETE with a body is rejected
+   * whatever its hash, measured): "If you use PUT or
    * POST methods with your Lambda function URL, your users must compute the
    * SHA256 of the body and include the payload hash value of the request body in
    * the `x-amz-content-sha256` header when sending the request to CloudFront.

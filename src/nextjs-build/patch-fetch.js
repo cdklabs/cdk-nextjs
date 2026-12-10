@@ -7,6 +7,10 @@
 // header every server action, form submission and route handler sent a body is
 // answered `403 InvalidSignatureException` before it reaches Next.js.
 //
+// A DELETE *with a body* is rejected whatever is sent here (measured: the
+// body's hash, the empty hash, `UNSIGNED-PAYLOAD` and no header all 403), so
+// it can't be fixed from the client. It is still signed: that costs nothing.
+//
 // Written against `globalThis`, not `window`, because the chunks this is
 // prepended to do not all run on the main thread. Turbopack emits its web-worker
 // bootstrap as `static/chunks/turbopack-worker-*.js`, which the entrypoint
