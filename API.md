@@ -526,6 +526,7 @@ Any object.
 | <code><a href="#cdk-nextjs.NextjsBuild.property.nextConfigAssetPrefix">nextConfigAssetPrefix</a></code> | <code>string</code> | The Next.js app's own `assetPrefix`, as a path with a leading slash and no trailing one, empty when the app sets none or sets an absolute URL (which names an origin cdk-nextjs does not serve). |
 | <code><a href="#cdk-nextjs.NextjsBuild.property.nextConfigAssetPrefixPath">nextConfigAssetPrefixPath</a></code> | <code>string</code> | The path portion of the app's `assetPrefix`, whichever form it takes: "/cdn" for both `assetPrefix: "/cdn"` and `assetPrefix: "https://cdn.example.com/cdn"`, empty when there is no path to answer on. |
 | <code><a href="#cdk-nextjs.NextjsBuild.property.nextConfigBasePath">nextConfigBasePath</a></code> | <code>string</code> | The Next.js app's own `basePath` — the URL prefix it generates its links and asset hrefs under — as the adapter manifest recorded it. Normalized to a bare path segment, empty when the app sets none. Exposed so root constructs can reconcile it with the CDK `basePath` prop, which is a distinct thing; see `resolveBasePath`. |
+| <code><a href="#cdk-nextjs.NextjsBuild.property.patchedClientChunks">patchedClientChunks</a></code> | <code>string[]</code> | The client chunks `patch-fetch.js` is prepended to, relative to `.next/static` (`chunks/main-app-<hash>.js`). Empty on every type but `NextjsGlobalFunctions`. |
 | <code><a href="#cdk-nextjs.NextjsBuild.property.publicDirEntries">publicDirEntries</a></code> | <code><a href="#cdk-nextjs.PublicDirEntry">PublicDirEntry</a>[]</code> | Absolute path to public. |
 | <code><a href="#cdk-nextjs.NextjsBuild.property.relativePathToEntrypoint">relativePathToEntrypoint</a></code> | <code>string</code> | The JavaScript file Node.js runs to serve requests, relative to the deployment root: cdk-nextjs's own HTTP server shell, not `next build` output, so it is the same path for every app. The container shell, or on `NextjsGlobalWebFunctions` the Web Function one. The Event Functions types name a handler instead. |
 | <code><a href="#cdk-nextjs.NextjsBuild.property.relativeProjectDir">relativeProjectDir</a></code> | <code>string</code> | From the deployment root to the Next.js project dir, POSIX, `""` when the app is at the repo root. The runtime `chdir`s here; Containers pass it to their Dockerfile so `.next/static` and `public` land in the same place. |
@@ -690,6 +691,24 @@ public readonly nextConfigBasePath: string;
 - *Type:* string
 
 The Next.js app's own `basePath` — the URL prefix it generates its links and asset hrefs under — as the adapter manifest recorded it. Normalized to a bare path segment, empty when the app sets none. Exposed so root constructs can reconcile it with the CDK `basePath` prop, which is a distinct thing; see `resolveBasePath`.
+
+---
+
+##### `patchedClientChunks`<sup>Required</sup> <a name="patchedClientChunks" id="cdk-nextjs.NextjsBuild.property.patchedClientChunks"></a>
+
+```typescript
+public readonly patchedClientChunks: string[];
+```
+
+- *Type:* string[]
+
+The client chunks `patch-fetch.js` is prepended to, relative to `.next/static` (`chunks/main-app-<hash>.js`). Empty on every type but `NextjsGlobalFunctions`.
+
+Their names hash the chunk as Next.js built it, not the patch, so a
+cdk-nextjs upgrade that changes the patch ships it under the same URL.
+`NextjsStaticAssets` uploads them revalidated rather than `immutable`
+for that reason: an `immutable` copy is never re-requested, so a browser
+that has one keeps running the old patch until it evicts it.
 
 ---
 
@@ -2901,8 +2920,9 @@ Any object.
 | <code><a href="#cdk-nextjs.NextjsStaticAssets.property.node">node</a></code> | <code>constructs.Node</code> | The tree node. |
 | <code><a href="#cdk-nextjs.NextjsStaticAssets.property.keyPrefix">keyPrefix</a></code> | <code>string</code> | S3 key prefix the assets are actually uploaded under, normalized to a bare path segment (empty when they live at the bucket root). |
 | <code><a href="#cdk-nextjs.NextjsStaticAssets.property.publicDeployment">publicDeployment</a></code> | <code>aws-cdk-lib.aws_s3_deployment.BucketDeployment</code> | Uploads `public/`, separately from `staticDeployment` because its files keep their names when they change and so can't be `immutable`. |
+| <code><a href="#cdk-nextjs.NextjsStaticAssets.property.revalidatedStaticDeployment">revalidatedStaticDeployment</a></code> | <code>aws-cdk-lib.aws_s3_deployment.BucketDeployment</code> | Uploads the `revalidatedStaticFiles` with `Cache-Control: public, max-age=0, must-revalidate`, which leaves them out of `staticDeployment`. |
 | <code><a href="#cdk-nextjs.NextjsStaticAssets.property.serviceWorkerDeployment">serviceWorkerDeployment</a></code> | <code>aws-cdk-lib.aws_s3_deployment.BucketDeployment</code> | Uploads `.next/static/service-worker` with `Cache-Control: public, max-age=0, must-revalidate`, as Next.js serves it: a service worker keeps its URL across builds, so it can't be `immutable`. Absent if the build has no service worker. |
-| <code><a href="#cdk-nextjs.NextjsStaticAssets.property.staticDeployment">staticDeployment</a></code> | <code>aws-cdk-lib.aws_s3_deployment.BucketDeployment</code> | Uploads `.next/static` to `_next/static/` with `Cache-Control: public, max-age=31536000, immutable`, except for `service-worker/` (see `serviceWorkerDeployment`). Absent if the build has no `.next/static`. |
+| <code><a href="#cdk-nextjs.NextjsStaticAssets.property.staticDeployment">staticDeployment</a></code> | <code>aws-cdk-lib.aws_s3_deployment.BucketDeployment</code> | Uploads `.next/static` to `_next/static/` with `Cache-Control: public, max-age=31536000, immutable`, except for `service-worker/` (see `serviceWorkerDeployment`) and the `revalidatedStaticFiles` (see `revalidatedStaticDeployment`). Absent if the build has no `.next/static`. |
 | <code><a href="#cdk-nextjs.NextjsStaticAssets.property.bucket">bucket</a></code> | <code>aws-cdk-lib.aws_s3.IBucket</code> | *No description.* |
 | <code><a href="#cdk-nextjs.NextjsStaticAssets.property.deployment">deployment</a></code> | <code>aws-cdk-lib.aws_s3_deployment.BucketDeployment</code> | The first of `staticDeployment`, `serviceWorkerDeployment` and `publicDeployment` the build has files for. |
 
@@ -2955,6 +2975,20 @@ the build has no `public` directory.
 
 ---
 
+##### `revalidatedStaticDeployment`<sup>Optional</sup> <a name="revalidatedStaticDeployment" id="cdk-nextjs.NextjsStaticAssets.property.revalidatedStaticDeployment"></a>
+
+```typescript
+public readonly revalidatedStaticDeployment: BucketDeployment;
+```
+
+- *Type:* aws-cdk-lib.aws_s3_deployment.BucketDeployment
+
+Uploads the `revalidatedStaticFiles` with `Cache-Control: public, max-age=0, must-revalidate`, which leaves them out of `staticDeployment`.
+
+Absent if there are none.
+
+---
+
 ##### `serviceWorkerDeployment`<sup>Optional</sup> <a name="serviceWorkerDeployment" id="cdk-nextjs.NextjsStaticAssets.property.serviceWorkerDeployment"></a>
 
 ```typescript
@@ -2975,7 +3009,7 @@ public readonly staticDeployment: BucketDeployment;
 
 - *Type:* aws-cdk-lib.aws_s3_deployment.BucketDeployment
 
-Uploads `.next/static` to `_next/static/` with `Cache-Control: public, max-age=31536000, immutable`, except for `service-worker/` (see `serviceWorkerDeployment`). Absent if the build has no `.next/static`.
+Uploads `.next/static` to `_next/static/` with `Cache-Control: public, max-age=31536000, immutable`, except for `service-worker/` (see `serviceWorkerDeployment`) and the `revalidatedStaticFiles` (see `revalidatedStaticDeployment`). Absent if the build has no `.next/static`.
 
 ---
 
@@ -8516,6 +8550,7 @@ const nextjsStaticAssetsProps: NextjsStaticAssetsProps = { ... }
 | <code><a href="#cdk-nextjs.NextjsStaticAssetsProps.property.basePath">basePath</a></code> | <code>string</code> | Prefix to the URI path the app will be served at. |
 | <code><a href="#cdk-nextjs.NextjsStaticAssetsProps.property.bucket">bucket</a></code> | <code>aws-cdk-lib.aws_s3.IBucket</code> | Bring your own S3 bucket for static assets. |
 | <code><a href="#cdk-nextjs.NextjsStaticAssetsProps.property.overrides">overrides</a></code> | <code><a href="#cdk-nextjs.NextjsStaticAssetsOverrides">NextjsStaticAssetsOverrides</a></code> | *No description.* |
+| <code><a href="#cdk-nextjs.NextjsStaticAssetsProps.property.revalidatedStaticFiles">revalidatedStaticFiles</a></code> | <code>string[]</code> | Files under `.next/static`, relative to it (`chunks/main-app-<hash>.js`), whose content can change while their name stays the same, so they can't be `immutable`. They're uploaded with `Cache-Control: public, max-age=0, must-revalidate` instead, by `revalidatedStaticDeployment`. |
 
 ---
 
@@ -8588,6 +8623,21 @@ public readonly overrides: NextjsStaticAssetsOverrides;
 ```
 
 - *Type:* <a href="#cdk-nextjs.NextjsStaticAssetsOverrides">NextjsStaticAssetsOverrides</a>
+
+---
+
+##### `revalidatedStaticFiles`<sup>Optional</sup> <a name="revalidatedStaticFiles" id="cdk-nextjs.NextjsStaticAssetsProps.property.revalidatedStaticFiles"></a>
+
+```typescript
+public readonly revalidatedStaticFiles: string[];
+```
+
+- *Type:* string[]
+- *Default:* none: every `.next/static` file is content-hashed
+
+Files under `.next/static`, relative to it (`chunks/main-app-<hash>.js`), whose content can change while their name stays the same, so they can't be `immutable`. They're uploaded with `Cache-Control: public, max-age=0, must-revalidate` instead, by `revalidatedStaticDeployment`.
+
+> [NextjsBuild.patchedClientChunks](NextjsBuild.patchedClientChunks)
 
 ---
 
