@@ -1,10 +1,12 @@
 // Patch `fetch`/`XMLHttpRequest` to add the `x-amz-content-sha256` header to
-// same-origin POST/PUT requests. Required by `NextjsGlobalFunctions`, whose
+// same-origin requests that can carry a body: every method but GET and HEAD,
+// so PATCH and DELETE as well as POST and PUT. Required by `NextjsGlobalFunctions`, whose
 // server is a Lambda Function URL with `AuthType: AWS_IAM` behind a CloudFront
 // origin access control: CloudFront signs the origin request with SigV4 but will
 // not hash a request body, and Lambda rejects unsigned payloads. Without this
-// header every server action, form submission and POST route handler is answered
-// `403 InvalidSignatureException` before it reaches Next.js.
+// header every server action, form submission and POST/PUT/PATCH/DELETE route
+// handler sent a body is answered `403 InvalidSignatureException` before it
+// reaches Next.js.
 //
 // Written against `globalThis`, not `window`, because the chunks this is
 // prepended to do not all run on the main thread. Turbopack emits its web-worker
@@ -80,6 +82,15 @@ async function encodeBody(body) {
 // bundles this file into one (see `.projenrc.ts`), and that is what ships.
 const PATCHED = Symbol.for("cdk-nextjs:patch-fetch");
 
+// Whether a request with this (upper-cased) method gets signed. Any method that
+// can carry a body needs the hash, not just POST and PUT: a PATCH or DELETE with
+// a body was a 403. GET and HEAD can't carry one (`fetch` throws if they try),
+// and a missing method is a GET. Signing a bodiless request costs a hash of
+// nothing, which the Function URL accepts.
+function signsMethod(method) {
+  return Boolean(method) && method !== "GET" && method !== "HEAD";
+}
+
 const originalFetch = globalThis.fetch;
 
 async function signedFetch(input, init) {
@@ -88,7 +99,7 @@ async function signedFetch(input, init) {
   // "POST", body }))` has no `init` at all, and went out unsigned.
   const request = input instanceof Request ? input : undefined;
   const method = (init?.method ?? request?.method)?.toUpperCase();
-  if (method !== "PUT" && method !== "POST") {
+  if (!signsMethod(method)) {
     return originalFetch(input, init);
   }
 
@@ -145,7 +156,7 @@ if (
 
       super.send = async (body) => {
         if (
-          (this.method === "PUT" || this.method === "POST") &&
+          signsMethod(this.method) &&
           new URL(this.url, location.href).hostname === location.hostname &&
           body
         ) {

@@ -18,7 +18,7 @@ import { isGlobalFunctions } from "./utils/deployment-type";
 test.describe("request methods", () => {
   const BODY = "hello from the e2e suite";
 
-  /** What `app/api/echo/route.ts` echoes back for a POST or PUT. */
+  /** What `app/api/echo/route.ts` echoes back for a POST, PUT or PATCH. */
   type EchoedBody = {
     method: string;
     contentType: string | null;
@@ -108,6 +108,43 @@ test.describe("request methods", () => {
     expect(result.status).toBe(200);
     expect(result.json.method).toBe("PUT");
     expect(result.json.bodyLength).toBe(EXPECTED_LENGTH);
+  });
+
+  test("accepts a PATCH and a DELETE with a body", async ({
+    page,
+    baseURL,
+  }) => {
+    // The fetch patch once signed only POST and PUT, so on
+    // `NextjsGlobalFunctions` a PATCH or DELETE with a body went out without
+    // `x-amz-content-sha256` and the Function URL answered 403 (#372). The
+    // DELETE handler ignores its body and answers 204, so its status is the
+    // assertion: an unsigned one never reaches it.
+    // `load` for the reason given on the POST case above.
+    await page.goto("./", { waitUntil: "load" });
+
+    const result = await page.evaluate(
+      async ({ url, body }) => {
+        const init = (method: string) => ({
+          method,
+          headers: { "content-type": "text/plain" },
+          body,
+        });
+        const patched = await fetch(url, init("PATCH"));
+        const deleted = await fetch(url, init("DELETE"));
+        return {
+          patchStatus: patched.status,
+          patchJson: (await patched.json()) as EchoedBody,
+          deleteStatus: deleted.status,
+        };
+      },
+      { url: echoUrl(baseURL), body: BODY },
+    );
+
+    expect(result.patchStatus).toBe(200);
+    expect(result.patchJson.method).toBe("PATCH");
+    expect(result.patchJson.bodyLength).toBe(EXPECTED_LENGTH);
+    expect(result.patchJson.bodySha256).toBe(EXPECTED_SHA256);
+    expect(result.deleteStatus).toBe(204);
   });
 
   test("rejects an unsigned POST at the edge", async ({ request }) => {

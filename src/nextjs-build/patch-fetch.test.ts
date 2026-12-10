@@ -244,14 +244,43 @@ describe("patch-fetch", () => {
       );
     });
 
-    test("passes through without hashing for non-PUT/POST methods", async () => {
-      await (global as any).window.fetch("https://example.com/api", {
-        method: "GET",
-        body: "should not be hashed",
+    test.each(["PATCH", "DELETE", "patch"])(
+      "hashes the body of a %s request, not just POST and PUT",
+      async (method) => {
+        await (global as any).window.fetch("https://example.com/api", {
+          method,
+          body: '{"done":true}',
+        });
+
+        const headers = capturedInit!.headers as Headers;
+        expect(headers.get("x-amz-content-sha256")).toBe(
+          sha256('{"done":true}'),
+        );
+      },
+    );
+
+    test("hashes a PATCH Request's own body when init is omitted", async () => {
+      const request = new Request("https://example.com/api", {
+        method: "PATCH",
+        body: "patched",
       });
 
-      expect(capturedInit!.headers).toBeUndefined();
+      await (global as any).window.fetch(request);
+
+      const headers = capturedInit!.headers as Headers;
+      expect(headers.get("x-amz-content-sha256")).toBe(sha256("patched"));
     });
+
+    test.each(["GET", "HEAD"])(
+      "passes a %s through without hashing",
+      async (method) => {
+        await (global as any).window.fetch("https://example.com/api", {
+          method,
+        });
+
+        expect(capturedInit!.headers).toBeUndefined();
+      },
+    );
 
     test("passes through without hashing for cross-origin requests", async () => {
       await (global as any).window.fetch("https://other-origin.com/api", {
@@ -297,7 +326,24 @@ describe("patch-fetch", () => {
       );
     });
 
-    test("does not hash for non-PUT/POST methods", async () => {
+    test.each(["PATCH", "DELETE"])(
+      "hashes the body of a %s request",
+      async (method) => {
+        const setRequestHeader = jest.fn();
+
+        const xhr = new (global as any).window.XMLHttpRequest();
+        xhr.setRequestHeader = setRequestHeader;
+        xhr.open(method, "https://example.com/api");
+        await xhr.send('{"done":true}');
+
+        expect(setRequestHeader).toHaveBeenCalledWith(
+          "x-amz-content-sha256",
+          sha256('{"done":true}'),
+        );
+      },
+    );
+
+    test("does not hash for GET", async () => {
       const setRequestHeader = jest.fn();
 
       const xhr = new (global as any).window.XMLHttpRequest();

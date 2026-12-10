@@ -85,7 +85,7 @@ There are no imports here. We depend on the shape of strings, files and objects.
 
 **Build output layout**
 
-- **Client chunk names** (`main-app-*` for webpack, `turbopack-*.js` for Turbopack). `NextjsGlobalFunctions` prepends `patch-fetch.js` to these, to add `x-amz-content-sha256` to same-origin POST/PUT so OAC-signed Function URLs accept the body (`src/nextjs-build/nextjs-build.ts`). The patch itself only touches web globals. The private part is _where_ it's injected. _Upstream:_ an adapter hook for adding a client entry script.
+- **Client chunk names** (`main-app-*` for webpack, `turbopack-*.js` for Turbopack). `NextjsGlobalFunctions` prepends `patch-fetch.js` to these, to add `x-amz-content-sha256` to same-origin requests other than GET/HEAD so OAC-signed Function URLs accept the body (`src/nextjs-build/nextjs-build.ts`). The patch itself only touches web globals. The private part is _where_ it's injected. _Upstream:_ an adapter hook for adding a client entry script.
 - **`<distDir>/server/pages/` and `<distDir>/static/` layout**, used to classify static files. _Upstream:_ a `kind` or router field on `staticFiles`.
 - **Build ID is pinned under `deploymentId`**. When `deploymentId` / `NEXT_DEPLOYMENT_ID` is set, `buildId` is a constant, so we derive our own `buildId-deploymentId`. _Upstream:_ document this.
 - **`sharp` resolved through `next`'s package.json**, so the staged Lambda binaries match the copy the optimizer loads. Goes away with an image optimizer output.
