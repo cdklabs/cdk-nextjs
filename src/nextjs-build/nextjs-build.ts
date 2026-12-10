@@ -227,6 +227,18 @@ export class NextjsBuild extends Construct {
    */
   publicDirEntries: PublicDirEntry[];
   /**
+   * The client chunks `patch-fetch.js` is prepended to, relative to
+   * `.next/static` (`chunks/main-app-<hash>.js`). Empty on every type but
+   * `NextjsGlobalFunctions`.
+   *
+   * Their names hash the chunk as Next.js built it, not the patch, so a
+   * cdk-nextjs upgrade that changes the patch ships it under the same URL.
+   * `NextjsStaticAssets` uploads them revalidated rather than `immutable`
+   * for that reason: an `immutable` copy is never re-requested, so a browser
+   * that has one keeps running the old patch until it evicts it.
+   */
+  patchedClientChunks: string[] = [];
+  /**
    * The JavaScript file Node.js runs to serve requests, relative to the
    * deployment root: cdk-nextjs's own HTTP server shell, not `next build`
    * output, so it is the same path for every app. The container shell, or on
@@ -755,6 +767,7 @@ export class NextjsBuild extends Construct {
     // outside `runNextBuild`, the same `.next` can be synthesized more than
     // once (`skipBuild: true`, `cdk synth` then `cdk deploy`, a retried
     // deploy), and prepending twice would re-wrap the wrappers.
+    this.patchedClientChunks = chunkFiles.map((file) => `chunks/${file}`);
     for (const chunkFile of chunkFiles) {
       const chunkFilePath = join(staticChunksPath, chunkFile);
       const patchedContent = patchClientChunk(

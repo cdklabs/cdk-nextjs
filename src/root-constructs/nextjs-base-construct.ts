@@ -364,12 +364,17 @@ export abstract class NextjsBaseConstruct extends Construct {
       overrides: this.baseProps.overrides?.nextjsPostDeploy,
       ...this.constructOverrides?.nextjsPostDeployProps,
     });
-    const { staticDeployment, serviceWorkerDeployment, publicDeployment } =
-      this.nextjsStaticAssets;
+    const {
+      staticDeployment,
+      serviceWorkerDeployment,
+      revalidatedStaticDeployment,
+      publicDeployment,
+    } = this.nextjsStaticAssets;
     for (const upload of [
       this.nextjsCache.cacheSeed,
       staticDeployment,
       serviceWorkerDeployment,
+      revalidatedStaticDeployment,
       publicDeployment,
     ]) {
       if (upload) {
@@ -427,6 +432,7 @@ export abstract class NextjsBaseConstruct extends Construct {
       buildDirectory: this.baseProps.buildDirectory,
       buildId: this.nextjsBuild.buildId,
       basePath: this.resolvedBasePath,
+      revalidatedStaticFiles: this.nextjsBuild.patchedClientChunks,
       overrides: this.baseProps.overrides?.nextjsStaticAssets,
       ...this.constructOverrides?.nextjsStaticAssetsProps,
     });

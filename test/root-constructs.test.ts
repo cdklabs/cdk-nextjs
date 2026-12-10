@@ -78,8 +78,15 @@ jest.mock("../src/nextjs-build/nextjs-build", () => {
       pattern: string;
     }[];
     readonly architecture: unknown;
+    readonly patchedClientChunks: string[];
     constructor(scope: Construct, id: string, props: any) {
       super(scope, id);
+      // As the real build: only Global Functions gets the fetch patch.
+      this.patchedClientChunks =
+        props.nextjsType ===
+        jest.requireActual("../src/constants").NextjsType.GLOBAL_FUNCTIONS
+          ? ["chunks/main-app-test.js"]
+          : [];
       const groups: { name: string }[] = props.functionGroups ?? [];
       this.deploymentRoots = [
         { name: "default", path: join(buildDir, "root-default"), routes: [] },
@@ -110,6 +117,10 @@ beforeAll(() => {
   buildDir = mkdtempSync(join(tmpdir(), "root-constructs-test-"));
   write(join(buildDir, "public", "favicon.ico"), "icon");
   write(join(buildDir, ".next", "static", "chunks", "main.js"), "// main");
+  write(
+    join(buildDir, ".next", "static", "chunks", "main-app-test.js"),
+    "// main-app",
+  );
   for (const name of ["default", "reports", "docs"]) {
     write(join(buildDir, `root-${name}`, "index.js"), `// ${name}`);
   }
@@ -1449,8 +1460,28 @@ describe("deploy-time invalidation", () => {
       template.findResources("Custom::CDKBucketDeployment"),
     ).filter((id) => id.includes("NextjsStaticAssets"));
 
-    expect(uploads).toHaveLength(2);
+    // `_next/static`, the patched chunks, `public/`.
+    expect(uploads).toHaveLength(3);
     expect(postDeploy.DependsOn).toEqual(expect.arrayContaining(uploads));
+  });
+
+  // The patched chunk keeps its name when an upgrade changes the patch, so an
+  // `immutable` copy would keep a browser on the old patch for a year.
+  it("uploads the fetch-patched chunks revalidated, not immutable", () => {
+    const stack = new Stack(new App(), "Stack", {
+      env: { account: "123456789012", region: "us-east-1" },
+    });
+    new NextjsGlobalFunctions(stack, "App", { buildDirectory: buildDir });
+    const uploads = Template.fromStack(stack).findResources(
+      "Custom::CDKBucketDeployment",
+    );
+    const [revalidated] = Object.entries(uploads)
+      .filter(([id]) => id.includes("RevalidatedStaticDeployment"))
+      .map(([, upload]) => upload);
+
+    expect(revalidated.Properties.SystemMetadata).toEqual({
+      "cache-control": "public, max-age=0, must-revalidate",
+    });
   });
 });
 

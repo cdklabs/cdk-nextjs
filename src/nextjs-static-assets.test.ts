@@ -289,6 +289,52 @@ describe("NextjsStaticAssets", () => {
       ).toBe(false);
     });
 
+    // A fetch-patched chunk keeps its name across a patch change.
+    it("uploads revalidatedStaticFiles with max-age=0, must-revalidate", () => {
+      keepStaging();
+      const chunksDir = join(buildDirectory, ".next", "static", "chunks");
+      mkdirSync(chunksDir, { recursive: true });
+      writeFileSync(join(chunksDir, "main-app-abc.js"), "// patched");
+      writeFileSync(join(chunksDir, "other.js"), "// other");
+      const staticAssets = new NextjsStaticAssets(stack, "NextjsStaticAssets", {
+        buildDirectory,
+        buildId: "test-build-id",
+        revalidatedStaticFiles: ["chunks/main-app-abc.js"],
+      });
+
+      const { Deployment: staticUpload, RevalidatedStaticDeployment: upload } =
+        deployments();
+      expect(upload.SystemMetadata).toEqual({
+        "cache-control": "public, max-age=0, must-revalidate",
+      });
+      expect(staticUpload.SystemMetadata).toEqual({
+        "cache-control": IMMUTABLE,
+      });
+      const revalidatedStaged = join(
+        stagedDir(staticAssets.revalidatedStaticDeployment!),
+        "_next",
+        "static",
+      );
+      expect(readdirSync(join(revalidatedStaged, "chunks"))).toEqual([
+        "main-app-abc.js",
+      ]);
+      expect(existsSync(join(revalidatedStaged, "chunk.js"))).toBe(false);
+      const staticStaged = join(
+        stagedDir(staticAssets.staticDeployment!),
+        "_next",
+        "static",
+      );
+      expect(readdirSync(join(staticStaged, "chunks"))).toEqual(["other.js"]);
+      expect(existsSync(join(staticStaged, "chunk.js"))).toBe(true);
+    });
+
+    it("has no revalidated upload when there are no revalidatedStaticFiles", () => {
+      const staticAssets = createStaticAssets({});
+
+      expect(staticAssets.revalidatedStaticDeployment).toBeUndefined();
+      expect(Object.keys(deployments())).toEqual(["Deployment"]);
+    });
+
     it("stages a symlinked .next/static", () => {
       keepStaging();
       const realStatic = join(buildDirectory, "real-static");
