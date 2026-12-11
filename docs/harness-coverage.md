@@ -374,8 +374,7 @@ client bundle); `next.fetch` is plain Node `fetch` in an unmodified next.js
 checkout. The README's Limitations states it: on `NextjsGlobalFunctions` a
 non-browser caller must hash any request body (`POST`, `PUT`, `PATCH`; a
 `DELETE` with a body is rejected whatever it sends). The Node-runtime proxy
-itself is covered by four
-`proxy-*` files in `rules.include`.
+itself is covered by four `proxy-*` files in `rules.include`.
 
 ### Revalidation re-requested about a second later
 

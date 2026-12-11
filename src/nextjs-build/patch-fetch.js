@@ -144,10 +144,9 @@ async function sha256Async(bytes) {
 const EMPTY_HASH_BYTES = new Uint8Array(0);
 
 // Set on the wrappers below, so that a second copy of this file sharing the
-// global scope leaves them alone. `patchFetchInClientJs` prepends it to every
-// entrypoint chunk, and a page can load more than one. Wrapped twice, a
-// request would be read and encoded twice, and its `FormData` body hashed as
-// the outer wrapper's encoding.
+// global scope leaves them in place instead of wrapping them again:
+// `patchFetchInClientJs` prepends it to every entrypoint chunk, and a page can
+// load more than one.
 // The top-level declarations need no IIFE of their own to coexist: esbuild
 // bundles this file into one (see `.projenrc.ts`), and that is what ships.
 const PATCHED = Symbol.for("cdk-nextjs:patch-fetch");

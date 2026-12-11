@@ -1186,6 +1186,15 @@ describe("patch-fetch", () => {
       ]);
     });
 
+    test("leaves a DELETE with an empty buffer body untouched, as bodiless", () => {
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.open("DELETE", "https://example.com/api/1");
+      xhr.send(new Uint8Array(0));
+
+      expect(xhr.calls).toEqual(["send"]);
+      expect(xhr.requestHeaders).toEqual([]);
+    });
+
     test("sends a Document body unsigned, as it would unpatched", () => {
       const document = { nodeType: 9 };
       const xhr = new (global as any).window.XMLHttpRequest();
