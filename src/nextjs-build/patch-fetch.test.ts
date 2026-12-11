@@ -406,6 +406,19 @@ describe("patch-fetch", () => {
         expect(headers.get("x-amz-content-sha256")).toBe(sha256(""));
       });
 
+      test("reads a keepalive Request's body when init.keepalive is null", async () => {
+        const request = new Request("https://example.com/api", {
+          method: "POST",
+          body: "x",
+          keepalive: true,
+        });
+
+        await (global as any).window.fetch(request, { keepalive: null });
+
+        const headers = capturedInit!.headers as Headers;
+        expect(headers.get("x-amz-content-sha256")).toBe(sha256("x"));
+      });
+
       test("signs a bodiless POST Request with the empty hash", async () => {
         await (global as any).window.fetch(
           new Request("https://example.com/api", { method: "POST" }),
@@ -464,6 +477,37 @@ describe("patch-fetch", () => {
       expect(body.toString()).toBe(hashed);
       const headers = capturedInit!.headers as Headers;
       expect(headers.get("x-amz-content-sha256")).toBe(sha256(hashed));
+    });
+
+    test("sends a large stringified body as the string it hashed", async () => {
+      let text = "o".repeat(200 * 1024);
+      const body = { toString: () => text };
+
+      const sent = (global as any).window.fetch("https://example.com/api", {
+        method: "POST",
+        body,
+      });
+      const hashed = text;
+      text = "changed";
+      await sent;
+
+      expect(capturedInit!.body).toBe(hashed);
+      const headers = capturedInit!.headers as Headers;
+      expect(headers.get("x-amz-content-sha256")).toBe(sha256(hashed));
+    });
+
+    test("sends a body unsigned when the digest fails, as it would unpatched", async () => {
+      const digest = jest
+        .spyOn(crypto.subtle, "digest")
+        .mockRejectedValue(new Error("no digest"));
+      try {
+        const init = { method: "POST", body: new Blob(["bytes"]) };
+        await (global as any).window.fetch("https://example.com/api", init);
+
+        expect(capturedInit).toBe(init);
+      } finally {
+        digest.mockRestore();
+      }
     });
 
     test("follows an explicit null init.signal, not the Request's", async () => {

@@ -10,7 +10,9 @@
 //
 // A DELETE *with a body* is rejected whatever is sent here (measured: the
 // body's hash, the empty hash, `UNSIGNED-PAYLOAD` and no header all 403), so
-// it can't be fixed from the client. It is still signed: that costs nothing.
+// it can't be fixed from the client. It is still signed where its body is in
+// hand, as that costs nothing, but in Firefox a DELETE `Request` is not read
+// to find out (see `signFetch`).
 //
 // Some requests can't be signed from here, and the README's Limitations list
 // them rather than this patch working around them: anything sent before this
@@ -253,7 +255,7 @@ function signalOf(input, init) {
 function abortable(promise, signal) {
   if (!signal) return promise;
   const reason = () =>
-    signal.reason ??
+    ("reason" in signal ? signal.reason : undefined) ??
     new DOMException("The operation was aborted.", "AbortError");
   if (signal.aborted) return Promise.reject(reason());
   return new Promise((resolve, reject) => {
@@ -322,7 +324,10 @@ function signFetch(input, init) {
   const unknownBody =
     request !== undefined &&
     !("body" in request) &&
-    !(init?.keepalive ?? request.keepalive) &&
+    // `fetch` takes any `init.keepalive` it is given, `null` as false.
+    !(init?.keepalive !== undefined
+      ? Boolean(init.keepalive)
+      : request.keepalive) &&
     !["GET", "HEAD", "DELETE"].includes(method);
   const bodyFromRequest =
     body == null &&
@@ -373,11 +378,16 @@ async function signAsync(input, init, changes, read) {
     Promise.resolve(read),
     signal,
   );
+  let hash;
+  try {
+    hash = await sha256Async(bytes);
+  } catch {
+    // No digest: send it as it is, to fail as it would unpatched.
+    return originalFetch(input, init);
+  }
+  if (signal?.aborted) return abortable(Promise.resolve(), signal);
   if (contentType) changes.headers.set("content-type", contentType);
-  changes.headers.set(
-    CONTENT_SHA256,
-    await abortable(sha256Async(bytes), signal),
-  );
+  changes.headers.set(CONTENT_SHA256, hash);
   if (body !== undefined) changes.body = body;
   return originalFetch(input, withInit(init, changes));
 }
