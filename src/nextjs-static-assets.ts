@@ -133,16 +133,6 @@ export interface NextjsStaticAssetsProps {
    * @example "/my-base-path"
    */
   readonly basePath?: string;
-  /**
-   * Files under `.next/static`, relative to it (`chunks/main-app-<hash>.js`),
-   * whose content can change while their name stays the same, so they can't be
-   * `immutable`. They're uploaded with
-   * `Cache-Control: public, max-age=0, must-revalidate` instead, by
-   * `revalidatedStaticDeployment`.
-   * @default - none: every `.next/static` file is content-hashed
-   * @see NextjsBuild.patchedClientChunks
-   */
-  readonly revalidatedStaticFiles?: string[];
   readonly overrides?: NextjsStaticAssetsOverrides;
 }
 
@@ -163,9 +153,8 @@ export class NextjsStaticAssets extends Construct {
   /**
    * Uploads `.next/static` to `_next/static/` with
    * `Cache-Control: public, max-age=31536000, immutable`, except for
-   * `service-worker/` (see `serviceWorkerDeployment`) and the
-   * `revalidatedStaticFiles` (see `revalidatedStaticDeployment`). Absent if the
-   * build has no `.next/static`.
+   * `service-worker/` (see `serviceWorkerDeployment`). Absent if the build has
+   * no `.next/static`.
    */
   readonly staticDeployment?: BucketDeployment;
   /**
@@ -175,12 +164,6 @@ export class NextjsStaticAssets extends Construct {
    * Absent if the build has no service worker.
    */
   readonly serviceWorkerDeployment?: BucketDeployment;
-  /**
-   * Uploads the `revalidatedStaticFiles` with
-   * `Cache-Control: public, max-age=0, must-revalidate`, which leaves them out
-   * of `staticDeployment`. Absent if there are none.
-   */
-  readonly revalidatedStaticDeployment?: BucketDeployment;
   /**
    * Uploads `public/`, separately from `staticDeployment` because its files
    * keep their names when they change and so can't be `immutable`. Absent if
@@ -214,7 +197,6 @@ export class NextjsStaticAssets extends Construct {
       const uploads = this.createDeployments(staged);
       this.staticDeployment = uploads.staticDeployment;
       this.serviceWorkerDeployment = uploads.serviceWorkerDeployment;
-      this.revalidatedStaticDeployment = uploads.revalidatedStaticDeployment;
       this.publicDeployment = uploads.publicDeployment;
     } finally {
       // The staging copies are dead once the deployments exist, or once one of
@@ -224,7 +206,6 @@ export class NextjsStaticAssets extends Construct {
     }
     this.deployment = (this.staticDeployment ??
       this.serviceWorkerDeployment ??
-      this.revalidatedStaticDeployment ??
       this.publicDeployment)!;
   }
 
@@ -236,7 +217,6 @@ export class NextjsStaticAssets extends Construct {
   private createDeployments(staged: string[]): {
     staticDeployment?: BucketDeployment;
     serviceWorkerDeployment?: BucketDeployment;
-    revalidatedStaticDeployment?: BucketDeployment;
     publicDeployment?: BucketDeployment;
   } {
     const stage: typeof this.stageDirectory = (...args) => {
@@ -253,36 +233,11 @@ export class NextjsStaticAssets extends Construct {
     const hasServiceWorkers = this.directoryExists(
       join(builtDir, SERVICE_WORKER_DIR),
     );
-    // Matched with `/` separators, as the prop spells them.
-    const revalidated = new Set(this.props.revalidatedStaticFiles ?? []);
-    const isRevalidated = (path: string) =>
-      revalidated.has(path.split(sep).join("/"));
     const staticDir = stage(
       builtDir,
       STATIC_PATH,
-      (path) =>
-        (!hasServiceWorkers || !isWithin(path, SERVICE_WORKER_DIR)) &&
-        !isRevalidated(path),
+      (path) => !hasServiceWorkers || !isWithin(path, SERVICE_WORKER_DIR),
     );
-    // `include` sees directories too, so the ones on the way to a file (and
-    // the root, `""`) have to pass for the copy to reach it.
-    const revalidatedDirs = new Set(
-      [...revalidated].flatMap((file) =>
-        file
-          .split("/")
-          .slice(0, -1)
-          .map((_, i, parts) => parts.slice(0, i + 1).join("/")),
-      ),
-    ).add("");
-    const revalidatedDir = revalidated.size
-      ? stage(
-          builtDir,
-          STATIC_PATH,
-          (path) =>
-            isRevalidated(path) ||
-            revalidatedDirs.has(path.split(sep).join("/")),
-        )
-      : undefined;
     const serviceWorkerDir = stage(
       join(builtDir, SERVICE_WORKER_DIR),
       join(STATIC_PATH, SERVICE_WORKER_DIR),
@@ -304,7 +259,7 @@ export class NextjsStaticAssets extends Construct {
         !isWithin(path, STATIC_PATH) ||
         !builtFiles.has(relative(STATIC_PATH, path)),
     );
-    if (!staticDir && !serviceWorkerDir && !revalidatedDir && !publicDir) {
+    if (!staticDir && !serviceWorkerDir && !publicDir) {
       throw new Error(
         `No static assets found to deploy. Ensure your Next.js build output contains files in either:
         - A 'public' directory at: ${publicSourceDir}
@@ -326,14 +281,6 @@ export class NextjsStaticAssets extends Construct {
         : undefined,
       serviceWorkerDeployment: serviceWorkerDir
         ? this.createDeployment("ServiceWorkerDeployment", serviceWorkerDir, [
-            CacheControl.setPublic(),
-            CacheControl.maxAge(Duration.seconds(0)),
-            CacheControl.mustRevalidate(),
-          ])
-        : undefined,
-      // Same header, for the same reason: the name outlives the content.
-      revalidatedStaticDeployment: revalidatedDir
-        ? this.createDeployment("RevalidatedStaticDeployment", revalidatedDir, [
             CacheControl.setPublic(),
             CacheControl.maxAge(Duration.seconds(0)),
             CacheControl.mustRevalidate(),
