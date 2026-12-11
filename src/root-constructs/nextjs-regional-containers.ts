@@ -62,7 +62,8 @@ export interface NextjsRegionalContainersProps extends NextjsBaseProps {
    * one. If another stack already excludes these subnets (say, a second app in
    * the same VPC), or they're shared to this account through AWS RAM, the
    * deploy fails: leave this unset and exclude them once, where the VPC is
-   * defined, or from the owner account. Each exclusion counts against the
+   * defined, or from the owner account. It fails too where an AWS
+   * Organizations declarative policy disallows exclusions. Each exclusion counts against the
    * account's quota of 50 per Region, one per Availability Zone the ALB is
    * in. Not supported with an ALB you bring (`alb`): exclude its subnets
    * yourself.

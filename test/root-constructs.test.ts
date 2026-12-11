@@ -1443,6 +1443,90 @@ describe.each([
       expect(after).toMatchObject(before);
     });
 
+    it("keeps each exclusion's logical ID when the stack gains an env", () => {
+      function exclusionIdsBySubnet(stack: Stack) {
+        new RootConstruct(stack, "App", {
+          buildDirectory: buildDir,
+          healthCheckPath: "/api/health",
+          excludeFromVpcBlockPublicAccess: true,
+        });
+        return Object.fromEntries(
+          Object.entries(
+            Template.fromStack(stack).findResources(
+              "AWS::EC2::VPCBlockPublicAccessExclusion",
+            ),
+          ).map(([logicalId, { Properties }]) => [
+            JSON.stringify(Properties.SubnetId),
+            logicalId,
+          ]),
+        );
+      }
+      const before = exclusionIdsBySubnet(new Stack(new App(), "Stack"));
+      const after = exclusionIdsBySubnet(
+        new Stack(new App(), "Stack", {
+          env: { account: "123456789012", region: "us-east-1" },
+        }),
+      );
+      expect(Object.keys(before).length).toBeGreaterThan(0);
+      expect(after).toMatchObject(before);
+    });
+
+    it("names an imported subnet by its ID when its zone is unknown", () => {
+      const stack = new Stack(new App(), "Stack");
+      const vpc = Vpc.fromVpcAttributes(stack, "Vpc", {
+        vpcId: "vpc-12345678",
+        availabilityZones: [
+          Fn.select(0, Fn.getAzs()),
+          Fn.select(1, Fn.getAzs()),
+        ],
+        publicSubnetIds: ["subnet-public1", "subnet-public2"],
+        privateSubnetIds: ["subnet-private1", "subnet-private2"],
+      });
+      new RootConstruct(stack, "App", {
+        buildDirectory: buildDir,
+        healthCheckPath: "/api/health",
+        excludeFromVpcBlockPublicAccess: true,
+        vpc,
+      });
+      const ids = Object.keys(
+        Template.fromStack(stack).findResources(
+          "AWS::EC2::VPCBlockPublicAccessExclusion",
+        ),
+      );
+      expect(ids).toHaveLength(2);
+      for (const id of ids) {
+        expect(id).toMatch(/subnet(public|private)[12]/);
+      }
+    });
+
+    it("refuses an imported subnet with neither zone nor ID at synth time", () => {
+      const stack = new Stack(new App(), "Stack");
+      const vpc = Vpc.fromVpcAttributes(stack, "Vpc", {
+        vpcId: "vpc-12345678",
+        availabilityZones: [
+          Fn.select(0, Fn.getAzs()),
+          Fn.select(1, Fn.getAzs()),
+        ],
+        publicSubnetIds: [
+          Fn.importValue("PublicSubnet1"),
+          Fn.importValue("PublicSubnet2"),
+        ],
+        privateSubnetIds: [
+          Fn.importValue("PrivateSubnet1"),
+          Fn.importValue("PrivateSubnet2"),
+        ],
+      });
+      expect(
+        () =>
+          new RootConstruct(stack, "App", {
+            buildDirectory: buildDir,
+            healthCheckPath: "/api/health",
+            excludeFromVpcBlockPublicAccess: true,
+            vpc,
+          }),
+      ).toThrow(/Availability Zone or ID of the imported subnet/);
+    });
+
     it("makes the ALB wait for its exclusions", () => {
       const stack = new Stack(new App(), "Stack", {
         env: { account: "123456789012", region: "us-east-1" },

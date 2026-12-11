@@ -5,6 +5,7 @@ import {
   CfnVPCBlockPublicAccessExclusion,
   GatewayVpcEndpointAwsService,
   ISubnet,
+  Subnet,
 } from "aws-cdk-lib/aws-ec2";
 import { DockerImageAsset } from "aws-cdk-lib/aws-ecr-assets";
 import {
@@ -320,7 +321,8 @@ export class NextjsContainers extends Construct {
    * read off the synthesized load balancer so subnets picked through overrides
    * are the ones excluded. For Global, the internal ALB's subnets are by
    * default the private ones the tasks run in, so those are excluded too;
-   * they have no route to the internet gateway. Each exclusion is named after
+   * they have no route to the internet gateway (in a VPC with only public
+   * subnets, the ALB and its exclusions are in those). Each exclusion is named after
    * its subnet, so it keeps its logical ID when the ALB's subnets change: a
    * subnet takes one exclusion, and an exclusion whose logical ID changed
    * would be created before its old copy is deleted. The ALB depends on the
@@ -351,6 +353,7 @@ export class NextjsContainers extends Construct {
       ...vpc.privateSubnets,
       ...vpc.isolatedSubnets,
     ];
+    const keys = new Set<string>();
     for (const subnetId of subnets) {
       const subnet = vpcSubnets.find((s) => s.subnetId === subnetId);
       if (!subnet) {
@@ -358,9 +361,21 @@ export class NextjsContainers extends Construct {
           `excludeFromVpcBlockPublicAccess can't find the Application Load Balancer's subnet ${subnetId} in its VPC. ${fix}`,
         );
       }
+      const key = exclusionKey(subnet);
+      if (key === undefined) {
+        throw new Error(
+          `excludeFromVpcBlockPublicAccess needs the Availability Zone or ID of the imported subnet ${subnet.node.path} at synth time. ${fix}`,
+        );
+      }
+      if (keys.has(key)) {
+        throw new Error(
+          `excludeFromVpcBlockPublicAccess found more than one of the Application Load Balancer's subnets in ${key}; an ALB takes one subnet per Availability Zone.`,
+        );
+      }
+      keys.add(key);
       const exclusion = new CfnVPCBlockPublicAccessExclusion(
         this,
-        `VpcBlockPublicAccessExclusion-${exclusionKey(subnet)}`,
+        `VpcBlockPublicAccessExclusion-${key}`,
         { internetGatewayExclusionMode: "allow-bidirectional", subnetId },
       );
       loadBalancer.node.addDependency(exclusion);
@@ -482,17 +497,22 @@ export class NextjsContainers extends Construct {
 }
 
 /**
- * What names a subnet for as long as it exists. An ALB has one subnet per
- * Availability Zone, so the zone does when it's known at synth time; then a
- * looked-up or imported subnet's ID; then, in an env-agnostic stack, the
- * subnet's construct ID, which names its own CloudFormation resource.
+ * What names a subnet for as long as it exists, whether or not the stack has
+ * an `env`. A subnet this app defines goes by its construct ID, which names
+ * its own CloudFormation resource. An imported or looked-up subnet's
+ * construct ID is only its position in the list, so it goes by its
+ * Availability Zone (an ALB has one subnet per zone), else its ID; with
+ * neither known at synth time, there's nothing stable to name it by.
  */
-function exclusionKey(subnet: ISubnet): string {
+function exclusionKey(subnet: ISubnet): string | undefined {
+  if (subnet instanceof Subnet) {
+    return subnet.node.id;
+  }
   if (!Token.isUnresolved(subnet.availabilityZone)) {
     return subnet.availabilityZone;
   }
   if (!Token.isUnresolved(subnet.subnetId)) {
     return subnet.subnetId;
   }
-  return subnet.node.id;
+  return undefined;
 }

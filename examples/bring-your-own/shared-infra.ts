@@ -70,9 +70,10 @@ export class SharedInfraStack extends Stack {
     // so exclude its (public) subnets here to keep its traffic when VPC Block
     // Public Access is on. Each is named after its subnet, so it keeps its
     // logical ID when subnets are added or removed: a subnet takes one
-    // exclusion.
+    // exclusion. The ALB waits for them, so it only comes up once traffic can
+    // reach it.
     vpc.publicSubnets.forEach((subnet) => {
-      new CfnVPCBlockPublicAccessExclusion(
+      const exclusion = new CfnVPCBlockPublicAccessExclusion(
         this,
         `AlbVpcBlockPublicAccessExclusion-${subnet.node.id}`,
         {
@@ -80,6 +81,7 @@ export class SharedInfraStack extends Stack {
           subnetId: subnet.subnetId,
         },
       );
+      alb.node.addDependency(exclusion);
     });
 
     const listener = alb.addListener("HttpListener", {
