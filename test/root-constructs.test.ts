@@ -1353,10 +1353,22 @@ describe.each([
         env: { account: "123456789012", region: "us-east-1" },
       });
     }
+    // buildDir is set in beforeAll, so read it when each test runs.
+    function excluding() {
+      return {
+        buildDirectory: buildDir,
+        healthCheckPath: "/api/health",
+        excludeFromVpcBlockPublicAccess: true,
+      };
+    }
+    function exclusionResources(from: Stack | Template) {
+      const template = from instanceof Stack ? Template.fromStack(from) : from;
+      return template.findResources("AWS::EC2::VPCBlockPublicAccessExclusion");
+    }
     function exclusions(template: Template) {
-      return Object.values(
-        template.findResources("AWS::EC2::VPCBlockPublicAccessExclusion"),
-      ).map((exclusion) => exclusion.Properties);
+      return Object.values(exclusionResources(template)).map(
+        (exclusion) => exclusion.Properties,
+      );
     }
 
     it("creates no exclusion by default", () => {
@@ -1371,9 +1383,7 @@ describe.each([
     it("excludes each of the ALB's subnets bidirectionally", () => {
       const stack = envStack();
       new RootConstruct(stack, "App", {
-        buildDirectory: buildDir,
-        healthCheckPath: "/api/health",
-        excludeFromVpcBlockPublicAccess: true,
+        ...excluding(),
       });
       const template = Template.fromStack(stack);
       const [loadBalancer] = Object.values(
@@ -1397,9 +1407,7 @@ describe.each([
         () =>
           new RootConstruct(stack, "App", {
             alb,
-            buildDirectory: buildDir,
-            healthCheckPath: "/api/health",
-            excludeFromVpcBlockPublicAccess: true,
+            ...excluding(),
             overrides: { nextjsContainers: { ecsClusterProps: { vpc } } },
           }),
       ).toThrow(/Application Load Balancer you bring/);
@@ -1419,20 +1427,16 @@ describe.each([
           privateSubnetIds: zones.map((zone) => `subnet-private${zone}`),
         });
         new RootConstruct(stack, "App", {
-          buildDirectory: buildDir,
-          healthCheckPath: "/api/health",
-          excludeFromVpcBlockPublicAccess: true,
+          ...excluding(),
           vpc,
         });
         return Object.fromEntries(
-          Object.entries(
-            Template.fromStack(stack).findResources(
-              "AWS::EC2::VPCBlockPublicAccessExclusion",
-            ),
-          ).map(([logicalId, { Properties }]) => [
-            JSON.stringify(Properties.SubnetId),
-            logicalId,
-          ]),
+          Object.entries(exclusionResources(stack)).map(
+            ([logicalId, { Properties }]) => [
+              JSON.stringify(Properties.SubnetId),
+              logicalId,
+            ],
+          ),
         );
       }
       // A zone added in front shifts every existing subnet's position.
@@ -1446,19 +1450,15 @@ describe.each([
     it("keeps each exclusion's logical ID when the stack gains an env", () => {
       function exclusionIdsBySubnet(stack: Stack) {
         new RootConstruct(stack, "App", {
-          buildDirectory: buildDir,
-          healthCheckPath: "/api/health",
-          excludeFromVpcBlockPublicAccess: true,
+          ...excluding(),
         });
         return Object.fromEntries(
-          Object.entries(
-            Template.fromStack(stack).findResources(
-              "AWS::EC2::VPCBlockPublicAccessExclusion",
-            ),
-          ).map(([logicalId, { Properties }]) => [
-            JSON.stringify(Properties.SubnetId),
-            logicalId,
-          ]),
+          Object.entries(exclusionResources(stack)).map(
+            ([logicalId, { Properties }]) => [
+              JSON.stringify(Properties.SubnetId),
+              logicalId,
+            ],
+          ),
         );
       }
       const before = exclusionIdsBySubnet(new Stack(new App(), "Stack"));
@@ -1482,16 +1482,10 @@ describe.each([
           privateSubnetIds: ["subnet-private1", "subnet-private2"],
         });
         new RootConstruct(stack, "App", {
-          buildDirectory: buildDir,
-          healthCheckPath: "/api/health",
-          excludeFromVpcBlockPublicAccess: true,
+          ...excluding(),
           vpc,
         });
-        return Object.keys(
-          Template.fromStack(stack).findResources(
-            "AWS::EC2::VPCBlockPublicAccessExclusion",
-          ),
-        ).sort();
+        return Object.keys(exclusionResources(stack)).sort();
       }
       const before = exclusionIds();
       expect(before).toHaveLength(2);
@@ -1516,19 +1510,13 @@ describe.each([
           Subnet.fromSubnetId(stack, `${type}${i}`, `subnet-${type}${i}`),
         );
       new RootConstruct(stack, "App", {
-        buildDirectory: buildDir,
-        healthCheckPath: "/api/health",
-        excludeFromVpcBlockPublicAccess: true,
+        ...excluding(),
         vpc: Object.create(vpc, {
           publicSubnets: { value: zoneless("public") },
           privateSubnets: { value: zoneless("private") },
         }) as IVpc,
       });
-      const ids = Object.keys(
-        Template.fromStack(stack).findResources(
-          "AWS::EC2::VPCBlockPublicAccessExclusion",
-        ),
-      );
+      const ids = Object.keys(exclusionResources(stack));
       expect(ids).toHaveLength(2);
       for (const id of ids) {
         expect(id).toMatch(/subnet(public|private)[12]/);
@@ -1542,15 +1530,9 @@ describe.each([
           stackName: "Stack",
         });
         new RootConstruct(stack, "App", {
-          buildDirectory: buildDir,
-          healthCheckPath: "/api/health",
-          excludeFromVpcBlockPublicAccess: true,
+          ...excluding(),
         });
-        return Object.keys(
-          Template.fromStack(stack).findResources(
-            "AWS::EC2::VPCBlockPublicAccessExclusion",
-          ),
-        ).sort();
+        return Object.keys(exclusionResources(stack)).sort();
       }
       const before = exclusionIds(new App(), "Stack");
       const after = exclusionIds(new Stage(new App(), "Prod"), "Renamed");
@@ -1573,16 +1555,10 @@ describe.each([
         ],
       });
       new RootConstruct(stack, "App", {
-        buildDirectory: buildDir,
-        healthCheckPath: "/api/health",
-        excludeFromVpcBlockPublicAccess: true,
+        ...excluding(),
         vpc,
       });
-      const ids = Object.keys(
-        Template.fromStack(stack).findResources(
-          "AWS::EC2::VPCBlockPublicAccessExclusion",
-        ),
-      );
+      const ids = Object.keys(exclusionResources(stack));
       expect(ids).toHaveLength(2);
       for (const id of ids) {
         expect(id).toMatch(/useast1[ab]/);
@@ -1607,9 +1583,7 @@ describe.each([
       expect(
         () =>
           new RootConstruct(stack, "App", {
-            buildDirectory: buildDir,
-            healthCheckPath: "/api/health",
-            excludeFromVpcBlockPublicAccess: true,
+            ...excluding(),
             vpc: Object.create(vpc, {
               publicSubnets: { value: zoneless("public") },
               privateSubnets: { value: zoneless("private") },
@@ -1638,9 +1612,7 @@ describe.each([
       expect(
         () =>
           new RootConstruct(stack, "App", {
-            buildDirectory: buildDir,
-            healthCheckPath: "/api/health",
-            excludeFromVpcBlockPublicAccess: true,
+            ...excluding(),
             vpc,
           }),
       ).toThrow(/Availability Zone or ID of the imported subnet/);
@@ -1649,14 +1621,10 @@ describe.each([
     it("makes the ALB wait for its exclusions", () => {
       const stack = envStack();
       new RootConstruct(stack, "App", {
-        buildDirectory: buildDir,
-        healthCheckPath: "/api/health",
-        excludeFromVpcBlockPublicAccess: true,
+        ...excluding(),
       });
       const template = Template.fromStack(stack);
-      const exclusionIds = Object.keys(
-        template.findResources("AWS::EC2::VPCBlockPublicAccessExclusion"),
-      );
+      const exclusionIds = Object.keys(exclusionResources(template));
       const [loadBalancer] = Object.values(
         template.findResources("AWS::ElasticLoadBalancingV2::LoadBalancer"),
       );
@@ -1671,9 +1639,7 @@ describe.each([
       const vpc = new Vpc(stack, "OwnVpc", { maxAzs: 2 });
       const cluster = new Cluster(stack, "OwnCluster", { vpc });
       new RootConstruct(stack, "App", {
-        buildDirectory: buildDir,
-        healthCheckPath: "/api/health",
-        excludeFromVpcBlockPublicAccess: true,
+        ...excluding(),
         overrides: {
           nextjsContainers: { albFargateServiceProps: { cluster } },
         },
@@ -1694,9 +1660,7 @@ describe.each([
       expect(
         () =>
           new RootConstruct(stack, "App", {
-            buildDirectory: buildDir,
-            healthCheckPath: "/api/health",
-            excludeFromVpcBlockPublicAccess: true,
+            ...excluding(),
             overrides: {
               nextjsContainers: {
                 albFargateServiceProps: { loadBalancer },
@@ -1719,9 +1683,7 @@ describe.each([
       expect(
         () =>
           new RootConstruct(stack, "App", {
-            buildDirectory: buildDir,
-            healthCheckPath: "/api/health",
-            excludeFromVpcBlockPublicAccess: true,
+            ...excluding(),
             vpc,
           }),
       ).toThrow(/subnets at synth time/);
