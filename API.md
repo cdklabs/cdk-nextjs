@@ -6407,9 +6407,9 @@ public readonly excludeFromVpcBlockPublicAccess: boolean;
 
 Exempt the Application Load Balancer's subnets from [VPC Block Public Access](https://docs.aws.amazon.com/vpc/latest/userguide/security-vpc-bpa.html) (VPC BPA), with a bidirectional exclusion for each. VPC BPA drops the connections CloudFront makes to the ALB through its VPC origin, so turn this on when it's on, or about to be, in the Region you deploy to.
 
-Only the ALB's subnets are excluded. The tasks reach the internet through
-the NAT gateway, which ingress-only VPC BPA allows; in bidirectional mode,
-exclude the NAT gateway's subnets yourself too. Each exclusion counts
+Only the ALB's subnets are excluded. If VPC BPA also blocks outbound
+traffic (bidirectional mode), exclude the NAT gateway's subnets too, or
+the tasks lose internet access. Each exclusion counts
 against the account's quota of 50, one per Availability Zone the ALB is
 in. Not supported with an ALB you bring (`alb`): exclude its subnets
 yourself.
@@ -8082,9 +8082,9 @@ public readonly excludeFromVpcBlockPublicAccess: boolean;
 
 Exempt the Application Load Balancer's subnets from [VPC Block Public Access](https://docs.aws.amazon.com/vpc/latest/userguide/security-vpc-bpa.html) (VPC BPA), with a bidirectional exclusion for each. VPC BPA blocks internet traffic to the internet-facing ALB, so turn this on when it's on, or about to be, in the Region you deploy to.
 
-Only the ALB's subnets are excluded. The tasks reach the internet through
-the NAT gateway, which ingress-only VPC BPA allows; in bidirectional mode,
-exclude the NAT gateway's subnets yourself too. Each exclusion counts
+Only the ALB's subnets are excluded. If VPC BPA also blocks outbound
+traffic (bidirectional mode), exclude the NAT gateway's subnets too, or
+the tasks lose internet access. Each exclusion counts
 against the account's quota of 50, one per Availability Zone the ALB is
 in. Not supported with an ALB you bring (`alb`): exclude its subnets
 yourself.
