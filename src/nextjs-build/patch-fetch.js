@@ -16,7 +16,8 @@
 // them rather than this patch working around them: anything sent before this
 // runs (a native form POST before hydration), a body that can only be read
 // asynchronously where the request can't wait for it (a synchronous XHR or a
-// `sendBeacon` with a `Blob` or `FormData` body), and an XHR `Document` body.
+// `sendBeacon` with a `Blob` or `FormData` body, or in Firefox a `keepalive`
+// fetch of a `Request` with its own body), and an XHR `Document` body.
 // A `keepalive` fetch with such a body waits to be signed, so it may not go
 // out at all if the page unloads first.
 //
@@ -224,22 +225,39 @@ async function readBody(body) {
 }
 
 // A body whose bytes are already in hand but whose request waits on
-// `sha256Async`. The real `fetch` and `send` copy a buffer body when called,
-// so a caller may refill it straight after; copy it here too, and send the
-// copy, so the bytes sent are the bytes hashed.
+// `sha256Async`. The real `fetch` and `send` take a body as it is when called,
+// so a caller may change it straight after; send a copy of it as it was
+// hashed, of the same kind, so it keeps its content type.
 function deferredBody(body, bytes) {
-  if (!isBuffer(body)) return { bytes, body };
-  const copy = bytes.slice();
-  return { bytes: copy, body: copy };
+  if (isBuffer(body)) {
+    const copy = bytes.slice();
+    return { bytes: copy, body: copy };
+  }
+  if (typeof body === "string") return { bytes, body };
+  if (is(body, "URLSearchParams")) {
+    return { bytes, body: new URLSearchParams(String(body)) };
+  }
+  return { bytes, body: String(body) };
+}
+
+// The signal a `fetch(input, init)` follows: `init`'s, where it sets one
+// (`null` included, which detaches it from the input's), else the
+// `Request`'s own.
+function signalOf(input, init) {
+  if (init?.signal !== undefined) return init.signal;
+  return input instanceof Request ? input.signal : undefined;
 }
 
 // `promise`, unless `signal` aborts first: the real `fetch` rejects with the
 // signal's reason however far it got.
 function abortable(promise, signal) {
   if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(signal.reason);
+  const reason = () =>
+    signal.reason ??
+    new DOMException("The operation was aborted.", "AbortError");
+  if (signal.aborted) return Promise.reject(reason());
   return new Promise((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
+    const onAbort = () => reject(reason());
     signal.addEventListener("abort", onAbort, { once: true });
     promise
       .then(resolve, reject)
@@ -294,14 +312,22 @@ function signFetch(input, init) {
   // "POST", body }))` has no `init` at all, and went out unsigned.
   const request = input instanceof Request ? input : undefined;
   const method = String(init?.method ?? request?.method ?? "GET").toUpperCase();
-  // A `null` body in `init` leaves a `Request`'s own in place. Firefox has no
-  // `Request.body`, so there one that may carry a body has to be read to tell.
+  // A `null` body in `init` leaves a `Request`'s own in place.
   const body = init?.body;
+  // Firefox has no `Request.body`, so there a `Request` that may carry a body
+  // has to be read to tell. Not where waiting on the read costs more than it
+  // gains: a `keepalive` request, which may be sent as the page unloads (so
+  // it goes out at once, as bodiless), and a DELETE, which a body makes a 403
+  // whatever is sent (see the top of this file).
+  const unknownBody =
+    request !== undefined &&
+    !("body" in request) &&
+    !(init?.keepalive ?? request.keepalive) &&
+    !["GET", "HEAD", "DELETE"].includes(method);
   const bodyFromRequest =
     body == null &&
     request !== undefined &&
-    (request.body != null ||
-      (!("body" in request) && method !== "GET" && method !== "HEAD"));
+    (request.body != null || unknownBody);
   const bodiless = !bodyFromRequest && (body == null || body === "");
   if (
     !needsHash(method, bodiless) ||
@@ -321,8 +347,9 @@ function signFetch(input, init) {
   if (bodyFromRequest) {
     // Read from a clone, so the request's own body is still there to send.
     const read = request.clone().arrayBuffer();
-    return abortable(read, init?.signal ?? request.signal).then((buffer) =>
-      // Read to tell (Firefox), and it had none.
+    return abortable(read, signalOf(input, init)).then((buffer) =>
+      // No bytes: read only to tell (Firefox), or built with an empty body.
+      // Either way it is bodiless, as an `init.body` of "" is.
       buffer.byteLength === 0 && !needsHash(method, true)
         ? originalFetch(input, init)
         : signAsync(input, init, changes, { bytes: new Uint8Array(buffer) }),
@@ -341,8 +368,7 @@ function signFetch(input, init) {
 // Sign and send once `read` has the body's bytes, and the `body` to send in
 // place of the original if it can't be sent as-is (see `readBody`).
 async function signAsync(input, init, changes, read) {
-  const signal =
-    init?.signal ?? (input instanceof Request ? input.signal : undefined);
+  const signal = signalOf(input, init);
   const { bytes, body, contentType } = await abortable(
     Promise.resolve(read),
     signal,
@@ -431,8 +457,8 @@ if (typeof XHR === "function" && !XHR.prototype.send[PATCHED]) {
   const sendSigned = async (xhr, state, pending, read) => {
     let signed;
     try {
-      signed = await read;
-      signed.hash = await sha256Async(signed.bytes);
+      const result = await read;
+      signed = { ...result, hash: await sha256Async(result.bytes) };
     } catch {
       // Unreadable: send it as it is, to fail as it would unpatched.
     }
@@ -517,7 +543,11 @@ if (typeof XHR === "function" && !XHR.prototype.send[PATCHED]) {
     ) {
       return realSend(this, state, body);
     }
-    const bytes = bodiless ? EMPTY_HASH_BYTES : syncBytes(body);
+    // XHR has no stream bodies: it sends a stream stringified, as any other
+    // object, so hash it that way rather than read it.
+    const bytes = bodiless
+      ? EMPTY_HASH_BYTES
+      : syncBytes(is(body, "ReadableStream") ? String(body) : body);
     if (bytes && (bytes.length <= SYNC_HASH_LIMIT || !state.async)) {
       this.setRequestHeader(CONTENT_SHA256, sha256Sync(bytes));
       return realSend(this, state, body);

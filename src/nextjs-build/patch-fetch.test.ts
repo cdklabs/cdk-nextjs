@@ -382,6 +382,30 @@ describe("patch-fetch", () => {
         expect(originalFetch).toHaveBeenCalledWith(request, undefined);
       });
 
+      test.each([
+        ["a keepalive PATCH", { method: "PATCH", keepalive: true }],
+        ["a DELETE", { method: "DELETE" }],
+      ])("sends %s Request at once, without reading it", (_, options) => {
+        const request = new Request("https://example.com/api", options);
+
+        void (global as any).window.fetch(request);
+
+        expect(originalFetch).toHaveBeenCalledWith(request, undefined);
+      });
+
+      test("signs a keepalive POST Request at once, as bodiless", () => {
+        void (global as any).window.fetch(
+          new Request("https://example.com/api", {
+            method: "POST",
+            keepalive: true,
+          }),
+        );
+
+        expect(originalFetch).toHaveBeenCalledTimes(1);
+        const headers = capturedInit!.headers as Headers;
+        expect(headers.get("x-amz-content-sha256")).toBe(sha256(""));
+      });
+
       test("signs a bodiless POST Request with the empty hash", async () => {
         await (global as any).window.fetch(
           new Request("https://example.com/api", { method: "POST" }),
@@ -422,6 +446,38 @@ describe("patch-fetch", () => {
       expect(body.every((byte) => byte === 1)).toBe(true);
       const headers = capturedInit!.headers as Headers;
       expect(headers.get("x-amz-content-sha256")).toBe(sha256(body));
+    });
+
+    test("sends a large URLSearchParams body as it was when hashed", async () => {
+      const params = new URLSearchParams({ big: "z".repeat(200 * 1024) });
+      const hashed = params.toString();
+
+      const sent = (global as any).window.fetch("https://example.com/api", {
+        method: "POST",
+        body: params,
+      });
+      params.append("late", "1");
+      await sent;
+
+      const body = capturedInit!.body as URLSearchParams;
+      expect(body).toBeInstanceOf(URLSearchParams);
+      expect(body.toString()).toBe(hashed);
+      const headers = capturedInit!.headers as Headers;
+      expect(headers.get("x-amz-content-sha256")).toBe(sha256(hashed));
+    });
+
+    test("follows an explicit null init.signal, not the Request's", async () => {
+      const controller = new AbortController();
+      const request = new Request("https://example.com/api", {
+        method: "POST",
+        body: "x",
+        signal: controller.signal,
+      });
+
+      const sent = (global as any).window.fetch(request, { signal: null });
+      controller.abort();
+
+      await expect(sent).resolves.toBeInstanceOf(Response);
     });
 
     test("rejects with the abort reason while a stream body is still read", async () => {
@@ -974,6 +1030,35 @@ describe("patch-fetch", () => {
       expect(() => xhr.setRequestHeader("x-late", "1")).toThrow(
         expect.objectContaining({ name: "InvalidStateError" }),
       );
+    });
+
+    test("sends a body unsigned, not with an undefined hash, when the digest fails", async () => {
+      const digest = jest
+        .spyOn(crypto.subtle, "digest")
+        .mockRejectedValue(new Error("no digest"));
+      try {
+        const blob = new Blob(["bytes"]);
+        const xhr = new (global as any).window.XMLHttpRequest();
+        xhr.open("POST", "https://example.com/api");
+        xhr.send(blob);
+
+        expect(await xhr.sent).toBe(blob);
+        expect(xhr.requestHeaders).toEqual([]);
+      } finally {
+        digest.mockRestore();
+      }
+    });
+
+    test("hashes a stream body as the string XHR sends it as", () => {
+      const stream = new ReadableStream();
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.open("POST", "https://example.com/api");
+      xhr.send(stream);
+
+      expect(xhr.sentBody).toBe(stream);
+      expect(xhr.header("x-amz-content-sha256")).toEqual([
+        sha256("[object ReadableStream]"),
+      ]);
     });
 
     test("sends a Document body unsigned, as it would unpatched", () => {
