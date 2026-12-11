@@ -17,6 +17,7 @@ import {
 } from "../shared/suppress-nags";
 import { Bucket, ObjectOwnership } from "aws-cdk-lib/aws-s3";
 import { FlowLogDestination } from "aws-cdk-lib/aws-ec2";
+import { excludeFromVpcBlockPublicAccess } from "../shared/exclude-from-vpc-bpa";
 import { getStackName } from "../shared/get-stack-name";
 import { join } from "node:path";
 
@@ -46,6 +47,12 @@ export class GlobalContainersStack extends Stack {
       },
     });
 
+    // CloudFront keeps reaching the internal ALB, and the tasks their NAT
+    // gateway, when VPC Block Public Access is on.
+    excludeFromVpcBlockPublicAccess(
+      nextjs.nextjsContainers.ecsCluster.vpc,
+      nextjs.nextjsContainers.albFargateService.loadBalancer,
+    );
     nextjs.nextjsContainers.ecsCluster.vpc.addFlowLog("s3FlowLogs", {
       destination: FlowLogDestination.toS3(logsBucket, "vpc-addtl-flow-logs"),
     });

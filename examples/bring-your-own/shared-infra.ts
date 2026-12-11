@@ -12,6 +12,7 @@ import {
 } from "aws-cdk-lib/aws-elasticloadbalancingv2";
 import { StringParameter } from "aws-cdk-lib/aws-ssm";
 import { Construct } from "constructs";
+import { excludeFromVpcBlockPublicAccess } from "../shared/exclude-from-vpc-bpa";
 
 /**
  * SSM parameter name prefix used by both stacks.
@@ -65,6 +66,8 @@ export class SharedInfraStack extends Stack {
       vpc,
       internetFacing: true,
     });
+    // The ALB keeps its traffic when VPC Block Public Access is on.
+    excludeFromVpcBlockPublicAccess(vpc, alb);
 
     const listener = alb.addListener("HttpListener", {
       port: 80,
