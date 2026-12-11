@@ -46,14 +46,24 @@ export interface NextjsRegionalContainersProps extends NextjsBaseProps {
   /**
    * Exempt the Application Load Balancer's subnets from [VPC Block Public
    * Access](https://docs.aws.amazon.com/vpc/latest/userguide/security-vpc-bpa.html)
-   * (VPC BPA), with a bidirectional exclusion for each. VPC BPA blocks internet traffic to the
-   * internet-facing ALB, so turn
-   * this on when it's on, or about to be, in the Region you deploy to.
+   * (VPC BPA), with a bidirectional exclusion for each. VPC BPA blocks
+   * internet traffic to the internet-facing ALB, so turn this on when it's
+   * on, or about to be, in the Region you deploy to.
    *
-   * Only the ALB's subnets are excluded. If VPC BPA also blocks outbound
-   * traffic (bidirectional mode), exclude the NAT gateway's subnets too, or
-   * the tasks lose internet access. Each exclusion counts
-   * against the account's quota of 50, one per Availability Zone the ALB is
+   * An exclusion covers the whole subnet: everything in the ALB's public
+   * subnets, not just the ALB, is reachable through the internet gateway
+   * again, behind only its security group. Mind that with a VPC you bring
+   * (`vpc` or `ecsCluster`) that keeps other resources there, such as a
+   * bastion. In the VPC cdk-nextjs creates, the NAT gateways sit in these same
+   * public subnets, so the tasks keep outbound access in bidirectional mode
+   * too; if yours sit elsewhere, exclude their subnets yourself.
+   *
+   * A subnet takes one exclusion, and only the account that owns it can make
+   * one. If another stack already excludes these subnets (say, a second app in
+   * the same VPC), or they're shared to this account through AWS RAM, the
+   * deploy fails: leave this unset and exclude them once, where the VPC is
+   * defined, or from the owner account. Each exclusion counts against the
+   * account's quota of 50 per Region, one per Availability Zone the ALB is
    * in. Not supported with an ALB you bring (`alb`): exclude its subnets
    * yourself.
    * @default false

@@ -52,8 +52,9 @@ class LoadTestRunnerStack extends Stack {
     // (there is no NAT gateway), which VPC Block Public Access blocks in either
     // mode. Egress-only exclusions apply in bidirectional mode alone, so the
     // exclusion is bidirectional; the security group still takes no inbound.
-    vpc.publicSubnets.forEach((subnet, index) => {
-      new CfnVPCBlockPublicAccessExclusion(this, `VpcBlockPublicAccessExclusion${index}`, {
+    // Named after the subnet, not its index: a subnet takes one exclusion.
+    vpc.publicSubnets.forEach((subnet) => {
+      new CfnVPCBlockPublicAccessExclusion(this, `VpcBlockPublicAccessExclusion-${subnet.node.id}`, {
         internetGatewayExclusionMode: "allow-bidirectional",
         subnetId: subnet.subnetId,
       });

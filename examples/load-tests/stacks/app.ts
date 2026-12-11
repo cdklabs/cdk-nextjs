@@ -92,7 +92,9 @@ class LoadTestStack extends Stack {
         const containers = new NextjsGlobalContainers(this, "Nextjs", {
           buildDirectory,
           healthCheckPath,
-          // The ALB keeps its traffic when VPC Block Public Access is on.
+          // CloudFront keeps reaching the ALB when VPC Block Public Access is
+          // on. Bidirectional mode also needs the NAT gateway's subnets
+          // excluded (see the prop's docs).
           excludeFromVpcBlockPublicAccess: true,
         });
         scaleOnCpu(containers.nextjsContainers.albFargateService);

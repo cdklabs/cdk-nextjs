@@ -68,11 +68,12 @@ export class SharedInfraStack extends Stack {
     });
     // A brought ALB is outside cdk-nextjs's `excludeFromVpcBlockPublicAccess`,
     // so exclude its (public) subnets here to keep its traffic when VPC Block
-    // Public Access is on.
-    vpc.publicSubnets.forEach((subnet, index) => {
+    // Public Access is on. Each is named after its subnet, not its index: a
+    // subnet takes one exclusion, so a shifted index would collide on update.
+    vpc.publicSubnets.forEach((subnet) => {
       new CfnVPCBlockPublicAccessExclusion(
         this,
-        `AlbVpcBlockPublicAccessExclusion${index}`,
+        `AlbVpcBlockPublicAccessExclusion-${subnet.node.id}`,
         {
           internetGatewayExclusionMode: "allow-bidirectional",
           subnetId: subnet.subnetId,

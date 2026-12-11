@@ -29,7 +29,9 @@ export class GlobalContainersStack extends Stack {
     const nextjs = new NextjsGlobalContainers(this, "Nextjs", {
       healthCheckPath: "/api/health",
       buildDirectory: join(import.meta.dirname, "..", "app-playground"),
-      // The ALB keeps its traffic when VPC Block Public Access is on.
+      // CloudFront keeps reaching the ALB when VPC Block Public Access is on.
+      // Bidirectional mode also needs the NAT gateway's subnets excluded (see
+      // the prop's docs).
       excludeFromVpcBlockPublicAccess: true,
       overrides: {
         nextjsContainers: {

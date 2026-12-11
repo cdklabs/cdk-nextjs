@@ -4,6 +4,7 @@ import { CfnOutput, CfnResource, Duration, Stack, Token } from "aws-cdk-lib";
 import {
   CfnVPCBlockPublicAccessExclusion,
   GatewayVpcEndpointAwsService,
+  ISubnet,
 } from "aws-cdk-lib/aws-ec2";
 import { DockerImageAsset } from "aws-cdk-lib/aws-ecr-assets";
 import {
@@ -70,7 +71,10 @@ export interface NextjsContainersProps extends NextjsComputeBaseProps {
    */
   readonly ecsCluster?: ICluster;
   /**
-   * @see NextjsGlobalContainersProps.excludeFromVpcBlockPublicAccess
+   * Exempt the Application Load Balancer's subnets from VPC Block Public
+   * Access with a bidirectional exclusion for each, which the ALB waits for.
+   * `NextjsGlobalContainersProps` and `NextjsRegionalContainersProps` cover
+   * what each pattern still leaves to you.
    * @default false
    */
   readonly excludeFromVpcBlockPublicAccess?: boolean;
@@ -314,9 +318,14 @@ export class NextjsContainers extends Construct {
   /**
    * One bidirectional VPC Block Public Access exclusion per subnet of the ALB,
    * read off the synthesized load balancer so subnets picked through overrides
-   * are the ones excluded. The tasks' own subnets stay under VPC BPA: their
-   * outbound traffic goes through the NAT gateway, which ingress-only VPC BPA
-   * allows.
+   * are the ones excluded. For Global, the internal ALB's subnets are by
+   * default the private ones the tasks run in, so those are excluded too;
+   * they have no route to the internet gateway. Each exclusion is named after
+   * its subnet, not its place in the list: a subnet takes one exclusion, and
+   * CloudFormation creates a replacement before deleting the old one, so a
+   * shifted list would collide. The ALB depends on the exclusions, so the
+   * service and CloudFront's VPC origin, which wait for the ALB, only come up
+   * once traffic can reach it.
    */
   private excludeAlbSubnetsFromVpcBlockPublicAccess(): void {
     const fix =
@@ -329,20 +338,33 @@ export class NextjsContainers extends Construct {
         `excludeFromVpcBlockPublicAccess can't find the subnets of an Application Load Balancer you bring. ${fix}`,
       );
     }
-    const { subnets } = this.albFargateService.loadBalancer.node
-      .defaultChild as CfnLoadBalancer;
+    const { loadBalancer } = this.albFargateService;
+    const { subnets } = loadBalancer.node.defaultChild as CfnLoadBalancer;
     if (!subnets || Token.isUnresolved(subnets)) {
       throw new Error(
         `excludeFromVpcBlockPublicAccess needs the Application Load Balancer's subnets at synth time. ${fix}`,
       );
     }
-    subnets.forEach((subnetId, index) => {
-      new CfnVPCBlockPublicAccessExclusion(
+    const { vpc } = this.ecsCluster;
+    const vpcSubnets = [
+      ...vpc.publicSubnets,
+      ...vpc.privateSubnets,
+      ...vpc.isolatedSubnets,
+    ];
+    for (const subnetId of subnets) {
+      const subnet = vpcSubnets.find((s) => s.subnetId === subnetId);
+      if (!subnet) {
+        throw new Error(
+          `excludeFromVpcBlockPublicAccess can't find the Application Load Balancer's subnet ${subnetId} in its VPC. ${fix}`,
+        );
+      }
+      const exclusion = new CfnVPCBlockPublicAccessExclusion(
         this,
-        `VpcBlockPublicAccessExclusion${index}`,
+        `VpcBlockPublicAccessExclusion-${exclusionKey(subnet)}`,
         { internetGatewayExclusionMode: "allow-bidirectional", subnetId },
       );
-    });
+      loadBalancer.node.addDependency(exclusion);
+    }
   }
   /**
    * Configure health checks for containers at ALB and ECS level. This ensures
@@ -457,4 +479,20 @@ export class NextjsContainers extends Construct {
       }
     }
   }
+}
+
+/**
+ * What names a subnet for as long as it exists. An ALB has one subnet per
+ * Availability Zone, so the zone does when it's known at synth time; then a
+ * looked-up or imported subnet's ID; then, in an env-agnostic stack, the
+ * subnet's construct ID, which names its own CloudFormation resource.
+ */
+function exclusionKey(subnet: ISubnet): string {
+  if (!Token.isUnresolved(subnet.availabilityZone)) {
+    return subnet.availabilityZone;
+  }
+  if (!Token.isUnresolved(subnet.subnetId)) {
+    return subnet.subnetId;
+  }
+  return subnet.node.id;
 }

@@ -339,6 +339,7 @@ class GlobalContainersHarnessStack extends Stack {
     super(scope, id, props);
     const nextjs = new NextjsGlobalContainers(this, "Nextjs", {
       ...COMMON_PROPS,
+      excludeFromVpcBlockPublicAccess: true,
       healthCheckPath: HEALTH_CHECK_PATH,
       vpc: harnessVpc(this),
       overrides: {
@@ -371,6 +372,7 @@ class RegionalContainersHarnessStack extends Stack {
     super(scope, id, props);
     const nextjs = new NextjsRegionalContainers(this, "Nextjs", {
       ...COMMON_PROPS,
+      excludeFromVpcBlockPublicAccess: true,
       healthCheckPath: HEALTH_CHECK_PATH,
       vpc: harnessVpc(this),
       overrides: {

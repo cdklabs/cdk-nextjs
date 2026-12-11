@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { App, Duration, Stack } from "aws-cdk-lib";
+import { App, Duration, Fn, Stack } from "aws-cdk-lib";
 import { Annotations, Match, Template } from "aws-cdk-lib/assertions";
 import {
   Distribution,
@@ -1364,7 +1364,7 @@ describe.each([
       expect(exclusions(Template.fromStack(stack))).toEqual([]);
     });
 
-    it("excludes the ALB's subnets, and only those, bidirectionally", () => {
+    it("excludes each of the ALB's subnets bidirectionally", () => {
       const stack = new Stack(new App(), "Stack", {
         env: { account: "123456789012", region: "us-east-1" },
       });
@@ -1403,6 +1403,111 @@ describe.each([
             overrides: { nextjsContainers: { ecsClusterProps: { vpc } } },
           }),
       ).toThrow(/Application Load Balancer you bring/);
+    });
+
+    // A subnet takes one exclusion, and CloudFormation creates a replacement
+    // before deleting the old one, so an exclusion must keep its logical ID
+    // when the ALB's subnet list shifts.
+    it("names each exclusion after its subnet, not its place in the list", () => {
+      function exclusionIdsBySubnet(zones: string[]) {
+        const stack = new Stack(new App(), "Stack", {
+          env: { account: "123456789012", region: "us-east-1" },
+        });
+        const vpc = Vpc.fromVpcAttributes(stack, "Vpc", {
+          vpcId: "vpc-12345678",
+          availabilityZones: zones.map((zone) => `us-east-1${zone}`),
+          publicSubnetIds: zones.map((zone) => `subnet-public${zone}`),
+          privateSubnetIds: zones.map((zone) => `subnet-private${zone}`),
+        });
+        new RootConstruct(stack, "App", {
+          buildDirectory: buildDir,
+          healthCheckPath: "/api/health",
+          excludeFromVpcBlockPublicAccess: true,
+          vpc,
+        });
+        return Object.fromEntries(
+          Object.entries(
+            Template.fromStack(stack).findResources(
+              "AWS::EC2::VPCBlockPublicAccessExclusion",
+            ),
+          ).map(([logicalId, { Properties }]) => [
+            JSON.stringify(Properties.SubnetId),
+            logicalId,
+          ]),
+        );
+      }
+      // A zone added in front shifts every existing subnet's position.
+      const before = exclusionIdsBySubnet(["b", "c"]);
+      const after = exclusionIdsBySubnet(["a", "b", "c"]);
+      expect(Object.keys(before)).toHaveLength(2);
+      expect(Object.keys(after)).toHaveLength(3);
+      expect(after).toMatchObject(before);
+    });
+
+    it("makes the ALB wait for its exclusions", () => {
+      const stack = new Stack(new App(), "Stack", {
+        env: { account: "123456789012", region: "us-east-1" },
+      });
+      new RootConstruct(stack, "App", {
+        buildDirectory: buildDir,
+        healthCheckPath: "/api/health",
+        excludeFromVpcBlockPublicAccess: true,
+      });
+      const template = Template.fromStack(stack);
+      const exclusionIds = Object.keys(
+        template.findResources("AWS::EC2::VPCBlockPublicAccessExclusion"),
+      );
+      const [loadBalancer] = Object.values(
+        template.findResources("AWS::ElasticLoadBalancingV2::LoadBalancer"),
+      );
+      expect(exclusionIds.length).toBeGreaterThan(0);
+      expect(loadBalancer.DependsOn).toEqual(
+        expect.arrayContaining(exclusionIds),
+      );
+    });
+
+    it("refuses an ALB brought through overrides", () => {
+      const stack = new Stack(new App(), "Stack", {
+        env: { account: "123456789012", region: "us-east-1" },
+      });
+      const vpc = new Vpc(stack, "Vpc");
+      const loadBalancer = new ApplicationLoadBalancer(stack, "Alb", { vpc });
+      expect(
+        () =>
+          new RootConstruct(stack, "App", {
+            buildDirectory: buildDir,
+            healthCheckPath: "/api/health",
+            excludeFromVpcBlockPublicAccess: true,
+            overrides: {
+              nextjsContainers: {
+                albFargateServiceProps: { loadBalancer },
+                ecsClusterProps: { vpc },
+              },
+            },
+          }),
+      ).toThrow(/Application Load Balancer you bring/);
+    });
+
+    it("refuses ALB subnets it can't read at synth time", () => {
+      const stack = new Stack(new App(), "Stack", {
+        env: { account: "123456789012", region: "us-east-1" },
+      });
+      // One list token per subnet type, as from an SSM parameter or an export.
+      const vpc = Vpc.fromVpcAttributes(stack, "Vpc", {
+        vpcId: "vpc-12345678",
+        availabilityZones: Fn.getAzs(),
+        publicSubnetIds: Fn.split(",", Fn.importValue("PublicSubnetIds")),
+        privateSubnetIds: Fn.split(",", Fn.importValue("PrivateSubnetIds")),
+      });
+      expect(
+        () =>
+          new RootConstruct(stack, "App", {
+            buildDirectory: buildDir,
+            healthCheckPath: "/api/health",
+            excludeFromVpcBlockPublicAccess: true,
+            vpc,
+          }),
+      ).toThrow(/subnets at synth time/);
     });
   });
 });
