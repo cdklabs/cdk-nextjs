@@ -1347,6 +1347,11 @@ describe.each([
   });
 
   describe("excludeFromVpcBlockPublicAccess", () => {
+    function envStack() {
+      return new Stack(new App(), "Stack", {
+        env: { account: "123456789012", region: "us-east-1" },
+      });
+    }
     function exclusions(template: Template) {
       return Object.values(
         template.findResources("AWS::EC2::VPCBlockPublicAccessExclusion"),
@@ -1354,9 +1359,7 @@ describe.each([
     }
 
     it("creates no exclusion by default", () => {
-      const stack = new Stack(new App(), "Stack", {
-        env: { account: "123456789012", region: "us-east-1" },
-      });
+      const stack = envStack();
       new RootConstruct(stack, "App", {
         buildDirectory: buildDir,
         healthCheckPath: "/api/health",
@@ -1365,9 +1368,7 @@ describe.each([
     });
 
     it("excludes each of the ALB's subnets bidirectionally", () => {
-      const stack = new Stack(new App(), "Stack", {
-        env: { account: "123456789012", region: "us-east-1" },
-      });
+      const stack = envStack();
       new RootConstruct(stack, "App", {
         buildDirectory: buildDir,
         healthCheckPath: "/api/health",
@@ -1388,9 +1389,7 @@ describe.each([
     });
 
     it("refuses an ALB it didn't create", () => {
-      const stack = new Stack(new App(), "Stack", {
-        env: { account: "123456789012", region: "us-east-1" },
-      });
+      const stack = envStack();
       const vpc = new Vpc(stack, "Vpc");
       const alb = new ApplicationLoadBalancer(stack, "Alb", { vpc });
       expect(
@@ -1504,9 +1503,7 @@ describe.each([
     });
 
     it("names a subnet imported without a zone by its ID", () => {
-      const stack = new Stack(new App(), "Stack", {
-        env: { account: "123456789012", region: "us-east-1" },
-      });
+      const stack = envStack();
       const vpc = Vpc.fromVpcAttributes(stack, "Vpc", {
         vpcId: "vpc-12345678",
         availabilityZones: ["us-east-1a", "us-east-1b"],
@@ -1561,9 +1558,7 @@ describe.each([
     });
 
     it("names an imported subnet by its zone when its ID is a token", () => {
-      const stack = new Stack(new App(), "Stack", {
-        env: { account: "123456789012", region: "us-east-1" },
-      });
+      const stack = envStack();
       const vpc = Vpc.fromVpcAttributes(stack, "Vpc", {
         vpcId: "vpc-12345678",
         availabilityZones: ["us-east-1a", "us-east-1b"],
@@ -1594,9 +1589,7 @@ describe.each([
     });
 
     it("refuses a subnet imported with a token ID and no zone", () => {
-      const stack = new Stack(new App(), "Stack", {
-        env: { account: "123456789012", region: "us-east-1" },
-      });
+      const stack = envStack();
       const vpc = Vpc.fromVpcAttributes(stack, "Vpc", {
         vpcId: "vpc-12345678",
         availabilityZones: ["us-east-1a", "us-east-1b"],
@@ -1653,9 +1646,7 @@ describe.each([
     });
 
     it("makes the ALB wait for its exclusions", () => {
-      const stack = new Stack(new App(), "Stack", {
-        env: { account: "123456789012", region: "us-east-1" },
-      });
+      const stack = envStack();
       new RootConstruct(stack, "App", {
         buildDirectory: buildDir,
         healthCheckPath: "/api/health",
@@ -1675,9 +1666,7 @@ describe.each([
     });
 
     it("refuses an ALB brought through overrides", () => {
-      const stack = new Stack(new App(), "Stack", {
-        env: { account: "123456789012", region: "us-east-1" },
-      });
+      const stack = envStack();
       const vpc = new Vpc(stack, "Vpc");
       const loadBalancer = new ApplicationLoadBalancer(stack, "Alb", { vpc });
       expect(
@@ -1697,9 +1686,7 @@ describe.each([
     });
 
     it("refuses ALB subnets it can't read at synth time", () => {
-      const stack = new Stack(new App(), "Stack", {
-        env: { account: "123456789012", region: "us-east-1" },
-      });
+      const stack = envStack();
       // One list token per subnet type, as from an SSM parameter or an export.
       const vpc = Vpc.fromVpcAttributes(stack, "Vpc", {
         vpcId: "vpc-12345678",

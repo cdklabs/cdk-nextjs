@@ -330,21 +330,21 @@ export class NextjsContainers extends Construct {
    * ALB, only come up once traffic can reach it.
    */
   private excludeAlbSubnetsFromVpcBlockPublicAccess(): void {
-    const fix =
+    const remedy =
       "Exclude its subnets yourself with CfnVPCBlockPublicAccessExclusion, and leave the prop unset.";
     if (
       this.props.alb ||
       this.props.overrides?.albFargateServiceProps?.loadBalancer
     ) {
       throw new Error(
-        `excludeFromVpcBlockPublicAccess can't find the subnets of an Application Load Balancer you bring. ${fix}`,
+        `excludeFromVpcBlockPublicAccess can't find the subnets of an Application Load Balancer you bring. ${remedy}`,
       );
     }
     const { loadBalancer } = this.albFargateService;
     const { subnets } = loadBalancer.node.defaultChild as CfnLoadBalancer;
     if (!subnets || Token.isUnresolved(subnets)) {
       throw new Error(
-        `excludeFromVpcBlockPublicAccess needs the Application Load Balancer's subnets at synth time. ${fix}`,
+        `excludeFromVpcBlockPublicAccess needs the Application Load Balancer's subnets at synth time. ${remedy}`,
       );
     }
     const { vpc } = this.ecsCluster;
@@ -358,18 +358,18 @@ export class NextjsContainers extends Construct {
       const subnet = vpcSubnets.find((s) => s.subnetId === subnetId);
       if (!subnet) {
         throw new Error(
-          `excludeFromVpcBlockPublicAccess can't find the Application Load Balancer's subnet ${subnetId} in its VPC. ${fix}`,
+          `excludeFromVpcBlockPublicAccess can't find the Application Load Balancer's subnet ${subnetId} in its VPC. ${remedy}`,
         );
       }
       const key = exclusionKey(subnet);
       if (key === undefined) {
         throw new Error(
-          `excludeFromVpcBlockPublicAccess needs the Availability Zone or ID of the imported subnet ${subnet.node.path} at synth time. ${fix}`,
+          `excludeFromVpcBlockPublicAccess needs the Availability Zone or ID of the imported subnet ${subnet.node.path} at synth time. ${remedy}`,
         );
       }
       if (keys.has(key)) {
         throw new Error(
-          `excludeFromVpcBlockPublicAccess names more than one of the Application Load Balancer's subnets ${key}, so it can't tell their exclusions apart. ${fix}`,
+          `excludeFromVpcBlockPublicAccess names more than one of the Application Load Balancer's subnets ${key}, so it can't tell their exclusions apart. ${remedy}`,
         );
       }
       keys.add(key);
