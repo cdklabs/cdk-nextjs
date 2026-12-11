@@ -38,8 +38,8 @@ import { NextRequest, NextResponse } from 'next/server';
  *   the origin's, and the header names that made it through, which shows what
  *   the front door adds, strips or overwrites (`authorization` above all; it is
  *   reported as a hash so a real credential is never echoed back).
- * - `POST` / `PUT` A request body. Behind CloudFront + a signed Function URL the
- *   body has to be hashed into the SigV4 signature; on API Gateway it arrives
+ * - `POST` / `PUT` / `PATCH` A request body. Behind CloudFront + a signed
+ *   Function URL the body has to be hashed into the SigV4 signature; on API Gateway it arrives
  *   base64-encoded; on a container it arrives as a plain stream. Three code paths
  *   for one thing.
  */
@@ -211,6 +211,10 @@ export async function PUT(request: NextRequest) {
   return echoRequestBody(request, 'PUT');
 }
 
+export async function PATCH(request: NextRequest) {
+  return echoRequestBody(request, 'PATCH');
+}
+
 export function DELETE(request: NextRequest) {
   // Second empty-body case, reached by method rather than by query, because the
   // Lambda shells build the response prelude per method. Each of these reflects
@@ -243,7 +247,7 @@ export function OPTIONS(request: NextRequest) {
   return new NextResponse(null, {
     status: 204,
     headers: markerHeaders({
-      allow: 'GET, HEAD, POST, PUT, DELETE, OPTIONS',
+      allow: 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS',
       'x-e2e-path': request.nextUrl.pathname,
     }),
   });

@@ -368,11 +368,13 @@ own handling is intact.
 the jest process and get `403 InvalidSignatureException`. CloudFront's OAC signs
 the origin request to a Lambda Function URL but supplies only the empty-body hash,
 so the viewer must send `x-amz-content-sha256` (defect 1's root cause from the
-other side). Measured: with the header the request reaches the origin; without it, 403. cdk-nextjs covers the browser (`src/nextjs-build/patch-fetch.js` in the client
-bundle); `next.fetch` is plain Node `fetch` in an unmodified next.js checkout. The
-README's Limitations states it: on `NextjsGlobalFunctions` a non-browser caller
-must hash a `POST`/`PUT` body. The Node-runtime proxy itself is covered by four
-`proxy-*` files in `rules.include`.
+other side). Measured: with the header the request reaches the origin; without
+it, 403. cdk-nextjs covers the browser (`src/nextjs-build/patch-fetch.js` in the
+client bundle); `next.fetch` is plain Node `fetch` in an unmodified next.js
+checkout. The README's Limitations states it: on `NextjsGlobalFunctions` a
+non-browser caller must hash any request body (`POST`, `PUT`, `PATCH`; a
+`DELETE` with a body is rejected whatever it sends). The Node-runtime proxy
+itself is covered by four `proxy-*` files in `rules.include`.
 
 ### Revalidation re-requested about a second later
 
