@@ -27,7 +27,12 @@ class FakeXMLHttpRequest {
     this.sent = new Promise((resolve) => (this.resolveSent = resolve));
   }
 
-  open(_method: string, _url: string, _async?: boolean) {
+  open(method: string, url: string, _async?: boolean) {
+    // A forbidden method or a bad URL throws, leaving the request as it was.
+    if (method === "TRACE") {
+      throw new DOMException("forbidden method", "SecurityError");
+    }
+    new URL(url, "https://example.com/");
     this.readyState = 1;
   }
 
@@ -74,8 +79,24 @@ function installScope({ withWindow = true, withXhr = true } = {}) {
     hostname: "example.com",
     origin: "https://example.com",
   };
-  if (withXhr) (global as any).XMLHttpRequest = FakeXMLHttpRequest;
+  // A fresh subclass per scope: the patch wraps the prototype's methods in
+  // place, and each test's copy of it should find them unwrapped.
+  if (withXhr) {
+    (global as any).XMLHttpRequest = class extends FakeXMLHttpRequest {};
+  }
   if (withWindow) (global as any).window = global;
+  Object.defineProperty(global, "navigator", {
+    configurable: true,
+    value: { sendBeacon: jest.fn(() => true) },
+  });
+}
+
+function uninstallScope() {
+  delete (global as any).window;
+  delete (global as any).location;
+  delete (global as any).XMLHttpRequest;
+  delete (global as any).navigator;
+  delete (global as any).document;
 }
 
 describe("patch-fetch", () => {
@@ -100,9 +121,7 @@ describe("patch-fetch", () => {
   });
 
   afterEach(() => {
-    delete (global as any).window;
-    delete (global as any).location;
-    delete (global as any).XMLHttpRequest;
+    uninstallScope();
     global.fetch = realFetch;
   });
 
@@ -389,20 +408,46 @@ describe("patch-fetch", () => {
       expect(headers).toEqual({ "x-amz-content-sha256": "theirs" });
     });
 
-    test("keeps a content type the caller set for a FormData body", async () => {
+    test("sends a FormData body with its encoding's content type, over the caller's", async () => {
+      // A caller-set boundary can't match the encoding's, so theirs would
+      // leave the server unable to parse the body.
       const formData = new FormData();
       formData.append("field", "value");
 
       await (global as any).window.fetch("https://example.com/api", {
         method: "POST",
-        headers: { "content-type": "multipart/form-data; boundary=theirs" },
+        headers: { "content-type": "multipart/form-data" },
         body: formData,
       });
 
       const headers = capturedInit!.headers as Headers;
-      expect(headers.get("content-type")).toBe(
-        "multipart/form-data; boundary=theirs",
-      );
+      const contentType = headers.get("content-type")!;
+      expect(contentType).toMatch(/^multipart\/form-data; boundary=/);
+      expect(
+        Buffer.from(capturedInit!.body as Uint8Array).toString(),
+      ).toContain(contentType.split("boundary=")[1]);
+    });
+
+    test("sends a same-origin no-cors request as cors, so the header survives", async () => {
+      // A no-cors request drops headers that aren't CORS-safelisted.
+      await (global as any).window.fetch("https://example.com/api", {
+        method: "POST",
+        mode: "no-cors",
+        body: "x",
+      });
+
+      expect(capturedInit!.mode).toBe("cors");
+      const headers = capturedInit!.headers as Headers;
+      expect(headers.get("x-amz-content-sha256")).toBe(sha256("x"));
+    });
+
+    test("resolves a relative URL against the document's base URL", async () => {
+      (global as any).document = { baseURI: "https://api.other.com/" };
+
+      const init = { method: "PATCH", body: "x" };
+      await (global as any).window.fetch("items/1", init);
+
+      expect(capturedInit).toBe(init);
     });
 
     test("leaves the caller's init as it was, so it can be reused", async () => {
@@ -586,7 +631,6 @@ describe("patch-fetch", () => {
     });
 
     test("sends a FormData body as the encoding it hashed, with its boundary", async () => {
-      const send = jest.spyOn(FakeXMLHttpRequest.prototype, "send");
       const setRequestHeader = jest.fn();
       const form = new FormData();
       form.append("name", "value");
@@ -598,7 +642,7 @@ describe("patch-fetch", () => {
       xhr.send(form);
       await xhr.sent;
 
-      const sent = send.mock.calls[0][0] as Uint8Array;
+      const sent = xhr.sentBody as Uint8Array;
       expect(sent).toBeInstanceOf(Uint8Array);
       expect(setRequestHeader).toHaveBeenCalledWith(
         "x-amz-content-sha256",
@@ -611,18 +655,71 @@ describe("patch-fetch", () => {
       expect(Buffer.from(sent).toString()).toContain(
         contentType.split("boundary=")[1],
       );
-      send.mockRestore();
     });
 
-    test("does not hash when there is no body", async () => {
-      const setRequestHeader = jest.fn();
+    test.each([undefined, null, ""])(
+      "signs a bodiless POST (%p) with the empty hash, as fetch does",
+      (body) => {
+        const xhr = new (global as any).window.XMLHttpRequest();
+        xhr.open("POST", "https://example.com/api");
+        xhr.send(body);
 
-      const xhr = new (global as any).window.XMLHttpRequest();
-      xhr.setRequestHeader = setRequestHeader;
+        expect(xhr.calls).toEqual(["send"]);
+        expect(xhr.header("x-amz-content-sha256")).toEqual([sha256("")]);
+      },
+    );
+
+    test("signs a request made by a constructor that returns a native XHR", () => {
+      // What New Relic's browser agent and pace.js swap in, before the patch
+      // runs: the instance is the native type, not a subclass's.
+      jest.resetModules();
+      const Native = class extends FakeXMLHttpRequest {};
+      function newXHR() {
+        return new Native();
+      }
+      newXHR.prototype = Native.prototype;
+      (global as any).XMLHttpRequest = newXHR;
+      // eslint-disable-next-line @typescript-eslint/no-require-imports -- re-executed against the swapped constructor
+      require("./patch-fetch.js");
+
+      const xhr = new (global as any).XMLHttpRequest();
       xhr.open("POST", "https://example.com/api");
+      xhr.send("hello");
+
+      expect(xhr.header("x-amz-content-sha256")).toEqual([sha256("hello")]);
+    });
+
+    test("keeps the caller's headers when a re-open throws", () => {
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.open("POST", "https://example.com/api");
+      xhr.setRequestHeader("x-amz-content-sha256", sha256("body"));
+      expect(() => xhr.open("TRACE", "https://example.com/api")).toThrow(
+        expect.objectContaining({ name: "SecurityError" }),
+      );
+      xhr.send("body");
+
+      expect(xhr.header("x-amz-content-sha256")).toEqual([sha256("body")]);
+    });
+
+    test("keeps a send still hashing when a re-open throws", async () => {
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.open("POST", "https://example.com/api");
+      xhr.send(new Blob(["bytes"]));
+      expect(() => xhr.open("POST", "http://[bad")).toThrow();
+      await settle();
+
+      expect(xhr.calls).toEqual(["send"]);
+      expect(xhr.header("x-amz-content-sha256")).toEqual([sha256("bytes")]);
+    });
+
+    test("throws InvalidStateError on a second send while the first is in flight", () => {
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.open("PATCH", "https://example.com/api");
       xhr.send();
 
-      expect(setRequestHeader).not.toHaveBeenCalled();
+      expect(() => xhr.send(new Blob(["b"]))).toThrow(
+        expect.objectContaining({ name: "InvalidStateError" }),
+      );
     });
 
     test("does not hash a bodiless DELETE", () => {
@@ -767,6 +864,49 @@ describe("patch-fetch", () => {
       expect(xhr.sentBody).toBe("second");
     });
   });
+
+  describe("sendBeacon", () => {
+    test("sends a same-origin beacon as a signed keepalive POST, in the caller's task", () => {
+      jest.resetModules();
+      installScope();
+      const nativeBeacon = (global as any).navigator.sendBeacon;
+      // eslint-disable-next-line @typescript-eslint/no-require-imports -- re-executed against this navigator
+      require("./patch-fetch.js");
+
+      const queued = (global as any).navigator.sendBeacon(
+        "/api/vitals",
+        '{"lcp":1200}',
+      );
+
+      expect(queued).toBe(true);
+      expect(nativeBeacon).not.toHaveBeenCalled();
+      expect(originalFetch).toHaveBeenCalledTimes(1);
+      expect(originalFetch.mock.calls[0][0]).toBe("/api/vitals");
+      expect(capturedInit).toMatchObject({
+        method: "POST",
+        body: '{"lcp":1200}',
+        keepalive: true,
+        credentials: "include",
+        headers: { "x-amz-content-sha256": sha256('{"lcp":1200}') },
+      });
+    });
+
+    test.each([
+      ["a Blob body", "/api/vitals", new Blob(["b"])],
+      ["a cross-origin URL", "https://other-origin.com/collect", "x"],
+    ])("leaves a beacon with %s to the real sendBeacon", (_, url, data) => {
+      jest.resetModules();
+      installScope();
+      const nativeBeacon = (global as any).navigator.sendBeacon;
+      // eslint-disable-next-line @typescript-eslint/no-require-imports -- re-executed against this navigator
+      require("./patch-fetch.js");
+
+      (global as any).navigator.sendBeacon(url, data);
+
+      expect(nativeBeacon).toHaveBeenCalledWith(url, data);
+      expect(originalFetch).not.toHaveBeenCalled();
+    });
+  });
 });
 
 /**
@@ -795,8 +935,7 @@ describe("patch-fetch in a worker scope", () => {
   });
 
   afterEach(() => {
-    delete (global as any).window;
-    delete (global as any).location;
+    uninstallScope();
     global.fetch = realFetch;
   });
 

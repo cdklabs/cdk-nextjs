@@ -1,6 +1,7 @@
-// Patch `fetch`/`XMLHttpRequest` to add the `x-amz-content-sha256` header to
-// same-origin requests that carry a body, whatever the method: POST and PUT,
-// and PATCH and DELETE too. Required by `NextjsGlobalFunctions`, whose
+// Patch `fetch`, `XMLHttpRequest` and `navigator.sendBeacon` to add the
+// `x-amz-content-sha256` header to same-origin requests that carry a body,
+// whatever the method, and to bodiless POST and PUT (see `needsHash`).
+// Required by `NextjsGlobalFunctions`, whose
 // server is a Lambda Function URL with `AuthType: AWS_IAM` behind a CloudFront
 // origin access control: CloudFront signs the origin request with SigV4 but will
 // not hash a request body, and Lambda rejects unsigned payloads. Without this
@@ -10,6 +11,13 @@
 // A DELETE *with a body* is rejected whatever is sent here (measured: the
 // body's hash, the empty hash, `UNSIGNED-PAYLOAD` and no header all 403), so
 // it can't be fixed from the client. It is still signed: that costs nothing.
+//
+// Some requests can't be signed from here, and the README's Limitations list
+// them rather than this patch working around them: anything sent before this
+// runs (a native form POST before hydration), and a body that can only be read
+// asynchronously where the request can't wait for it (a synchronous XHR, a
+// `keepalive` fetch or a `sendBeacon` with a `Blob`, `FormData` or `Request`
+// body).
 //
 // Written against `globalThis`, not `window`, because the chunks this is
 // prepended to do not all run on the main thread. Turbopack emits its web-worker
@@ -129,16 +137,47 @@ async function sha256Async(bytes) {
   ).join("");
 }
 
-// Whether `body` can only be read asynchronously, with `readBody`.
-function needsReading(body) {
-  return body instanceof Blob || body instanceof FormData;
+const EMPTY_HASH_BYTES = new Uint8Array(0);
+
+// Set on the wrappers below, so that a second copy of this file sharing the
+// global scope leaves them alone. `patchFetchInClientJs` prepends it to every
+// entrypoint chunk, and a page can load more than one. Wrapped twice, the outer
+// wrapper re-encodes a `FormData` body as a `Uint8Array` and the inner one then
+// hashed *that* as JSON, overwriting the right header with a wrong one: a 403.
+// The top-level declarations need no IIFE of their own to coexist: esbuild
+// bundles this file into one (see `.projenrc.ts`), and that is what ships.
+const PATCHED = Symbol.for("cdk-nextjs:patch-fetch");
+
+// Whether a same-origin request with this (upper-cased) method gets the
+// header. The one rule for `fetch`, `XMLHttpRequest` and `sendBeacon`:
+//
+// - Any method but GET and HEAD (which can't carry a body) when there is a
+//   body. A PATCH or DELETE with a body was a 403 too.
+// - With no body (or an empty string), only POST and PUT, with the empty hash:
+//   AWS documents those two as needing the header. Other bodiless requests
+//   are left exactly as they were, since CloudFront signs them itself.
+function needsHash(method, bodiless) {
+  if (method === "GET" || method === "HEAD") return false;
+  return !bodiless || method === "POST" || method === "PUT";
 }
 
-// The exact bytes a body that `needsReading` is not is sent as, which is what
-// the hash has to cover. Anything that is not a string, buffer or
-// `URLSearchParams` is sent stringified, so hash what it stringifies to: that
-// is also what XHR does with a `ReadableStream`.
-function bodyBytes(body) {
+// Whether a request to `url` goes to this app. Origin, not hostname: the same
+// host on another port is another server, which has to allow the header in its
+// CORS preflight. Resolved as `fetch` and XHR resolve it, against the
+// document's base URL, which a `<base href>` can move off `location`.
+function isSameOrigin(url) {
+  const base = globalThis.document?.baseURI ?? location.href;
+  return new URL(url, base).origin === location.origin;
+}
+
+// The exact bytes a body is sent as, when they can be had without waiting,
+// which is what the hash has to cover; `undefined` for a `Blob`, `FormData` or
+// stream, which only `readBody` can read. Anything that is not a string,
+// buffer or `URLSearchParams` is sent stringified, so hash what it stringifies
+// to.
+function syncBytes(body) {
+  if (body instanceof Blob || body instanceof FormData) return undefined;
+  if (body instanceof ReadableStream) return undefined;
   if (typeof body === "string") return new TextEncoder().encode(body);
   if (body instanceof ArrayBuffer) return new Uint8Array(body);
   if (ArrayBuffer.isView(body)) {
@@ -149,14 +188,15 @@ function bodyBytes(body) {
 }
 
 // Read a `Blob`, `FormData` or `ReadableStream` body. `body` is what to send
-// instead of the original, and `contentType` the header to send with it, when
-// the original cannot be sent as-is:
+// in its place, and `contentType` the header that has to go with it:
 //
 // - A `FormData` is encoded here, so that its boundary is known, and the
-//   encoding replaces it.
-// - A stream can only be read once, so the bytes read replace it. A Function
-//   URL buffers the request body before it invokes the function anyway, so
-//   there is no streaming upload to lose.
+//   encoding replaces it. Its content type has to be sent, not the caller's:
+//   a boundary the caller set can't match one generated here.
+// - A stream can only be read once, so the bytes read replace it. It is read
+//   to its end before anything is sent, so a stream that never closes is never
+//   sent (see the README). A Function URL buffers the request body before it
+//   invokes the function anyway, so no streaming upload is lost.
 async function readBody(body) {
   if (body instanceof Blob) {
     return { bytes: new Uint8Array(await body.arrayBuffer()), body };
@@ -172,30 +212,6 @@ async function readBody(body) {
         ? (encoded.headers.get("content-type") ?? undefined)
         : undefined,
   };
-}
-
-// Set on the wrappers below, so that a second copy of this file sharing the
-// global scope leaves them alone. `patchFetchInClientJs` prepends it to every
-// entrypoint chunk, and a page can load more than one. Wrapped twice, the outer
-// wrapper re-encodes a `FormData` body as a `Uint8Array` and the inner one then
-// hashed *that* as JSON, overwriting the right header with a wrong one: a 403.
-// The top-level declarations need no IIFE of their own to coexist: esbuild
-// bundles this file into one (see `.projenrc.ts`), and that is what ships.
-const PATCHED = Symbol.for("cdk-nextjs:patch-fetch");
-
-// Whether a request with this (upper-cased) method gets signed. Any method can
-// carry a body, not just POST and PUT: a PATCH or DELETE with a body was a 403.
-// GET and HEAD can't (`fetch` throws if they try), and a missing method is a
-// GET.
-function signsMethod(method) {
-  return method !== "GET" && method !== "HEAD";
-}
-
-// Whether a request to `url` goes to this app. Origin, not hostname: the same
-// host on another port is another server, which has to allow the header in its
-// CORS preflight.
-function isSameOrigin(url) {
-  return new URL(url, location.href).origin === location.origin;
 }
 
 // `RequestInit` members, read one by one: an `init` can be a `Request`, whose
@@ -245,8 +261,12 @@ function signFetch(input, init) {
   // "POST", body }))` has no `init` at all, and went out unsigned.
   const request = input instanceof Request ? input : undefined;
   const method = String(init?.method ?? request?.method ?? "GET").toUpperCase();
+  // A `null` body in `init` leaves a `Request`'s own in place.
+  const body = init?.body;
+  const bodyFromRequest = body == null && request?.body != null;
+  const bodiless = !bodyFromRequest && (body == null || body === "");
   if (
-    !signsMethod(method) ||
+    !needsHash(method, bodiless) ||
     !isSameOrigin(request ? request.url : String(input))
   ) {
     return originalFetch(input, init);
@@ -254,170 +274,193 @@ function signFetch(input, init) {
   const headers = new Headers(init?.headers ?? request?.headers);
   // The caller hashed the body itself: theirs is the one to send.
   if (headers.has(CONTENT_SHA256)) return originalFetch(input, init);
+  const changes = { headers };
+  // A `no-cors` request drops every header that isn't CORS-safelisted, ours
+  // included, without an error. A same-origin request gains nothing from
+  // `no-cors`, so send it as `cors`, which for this origin needs no preflight.
+  if ((init?.mode ?? request?.mode) === "no-cors") changes.mode = "cors";
 
-  // A `null` body in `init` leaves a `Request`'s own in place.
-  const body = init?.body;
-  const bodyFromRequest = body == null && request?.body != null;
-  if (body == null && !bodyFromRequest) {
-    // No body. Signing that costs only a hash of nothing, but every header
-    // added is one a cross-origin preflight would have to allow and every
-    // `await` one a `keepalive` request may not outlive, so only POST and PUT,
-    // which AWS documents as needing the header, get the empty hash.
-    if (method !== "POST" && method !== "PUT") {
-      return originalFetch(input, init);
-    }
-    headers.set(CONTENT_SHA256, sha256Sync(new Uint8Array(0)));
-    return originalFetch(input, withInit(init, { headers }));
-  }
   if (bodyFromRequest) {
     // Read from a clone, so the request's own body is still there to send.
-    return signAsync(
-      input,
-      init,
-      headers,
-      request
-        .clone()
-        .arrayBuffer()
-        .then((buffer) => ({ bytes: new Uint8Array(buffer) })),
-    );
+    const read = request
+      .clone()
+      .arrayBuffer()
+      .then((buffer) => ({ bytes: new Uint8Array(buffer) }));
+    return signAsync(input, init, changes, read);
   }
-  if (needsReading(body) || body instanceof ReadableStream) {
-    return signAsync(input, init, headers, readBody(body));
-  }
-  const bytes = bodyBytes(body);
+  const bytes = bodiless ? EMPTY_HASH_BYTES : syncBytes(body);
+  if (!bytes) return signAsync(input, init, changes, readBody(body));
   if (bytes.length > SYNC_HASH_LIMIT) {
-    return signAsync(input, init, headers, Promise.resolve({ bytes }));
+    return signAsync(input, init, changes, Promise.resolve({ bytes }));
   }
   // Hashed and sent in the caller's own task: see `sha256Sync`.
   headers.set(CONTENT_SHA256, sha256Sync(bytes));
-  return originalFetch(input, withInit(init, { headers }));
+  return originalFetch(input, withInit(init, changes));
 }
 
 // Sign and send once `read` has the body's bytes, and the `body` to send in
 // place of the original if it can't be sent as-is (see `readBody`).
-async function signAsync(input, init, headers, read) {
+async function signAsync(input, init, changes, read) {
   const { bytes, body, contentType } = await read;
-  // A content type the caller set wins, as it would over the real `fetch`'s.
-  if (contentType && !headers.has("content-type")) {
-    headers.set("content-type", contentType);
-  }
-  headers.set(CONTENT_SHA256, await sha256Async(bytes));
-  return originalFetch(
-    input,
-    withInit(init, body === undefined ? { headers } : { headers, body }),
-  );
+  if (contentType) changes.headers.set("content-type", contentType);
+  changes.headers.set(CONTENT_SHA256, await sha256Async(bytes));
+  if (body !== undefined) changes.body = body;
+  return originalFetch(input, withInit(init, changes));
 }
 
-// Patch fetch
 if (!originalFetch[PATCHED]) {
   signedFetch[PATCHED] = true;
   globalThis.fetch = signedFetch;
 }
 
-// Patch XMLHttpRequest, where there is one. A service worker scope has no
-// `XMLHttpRequest`, and `class extends undefined` is a TypeError.
-if (
-  typeof globalThis.XMLHttpRequest !== "undefined" &&
-  !globalThis.XMLHttpRequest[PATCHED]
-) {
-  const OriginalXMLHttpRequest = globalThis.XMLHttpRequest;
-  const OPENED = 1;
-
-  globalThis.XMLHttpRequest = class extends OriginalXMLHttpRequest {
-    #method = "GET";
-    #url = "";
-    #async = true;
-    // Lower-cased names of the headers the caller set since `open`: XHR
-    // appends a second value to a header rather than replacing it, so setting
-    // one the caller already has would send `<theirs>, <ours>`.
-    #headers = new Set();
-    // A send waiting on its body to be read and hashed.
-    #pending;
-
-    open(method, url) {
-      this.#method = String(method).toUpperCase();
-      this.#url = String(url);
-      // An omitted `async` is true; an explicit `undefined` is false.
-      this.#async = arguments.length < 3 || Boolean(arguments[2]);
-      this.#headers = new Set();
-      // A re-open drops a send still hashing, as it terminates a real one.
-      this.#pending = undefined;
-      return super.open(...arguments);
+// `navigator.sendBeacon` can't carry a header at all, so a same-origin beacon
+// is sent as the `keepalive` POST it is, with the header: the same method,
+// body, content type and credentials, and it still outlives the page. Only a
+// body that can be hashed in the caller's task qualifies, as the page may be
+// gone by the next one; a `Blob` or `FormData` beacon goes out unsigned, as
+// before. Unlike the real `sendBeacon`, this can't tell when the browser's
+// 64 KiB keepalive quota is used up, so it reports `true` for a beacon the
+// browser then drops.
+const nav = globalThis.navigator;
+if (typeof nav?.sendBeacon === "function" && !nav.sendBeacon[PATCHED]) {
+  const originalSendBeacon = nav.sendBeacon;
+  const signedSendBeacon = function sendBeacon(url, data) {
+    const bytes = data == null ? EMPTY_HASH_BYTES : syncBytes(data);
+    if (!bytes || bytes.length > SYNC_HASH_LIMIT || !isSameOrigin(url)) {
+      return originalSendBeacon.call(nav, url, data);
     }
-
-    setRequestHeader(name, value) {
-      super.setRequestHeader(name, value);
-      this.#headers.add(String(name).toLowerCase());
-    }
-
-    abort() {
-      // To the caller the request was sent, so it is owed the events an abort
-      // fires (`abort`, `loadend`), which an abort before the real `send`
-      // would not fire. Send it, then abort it at once.
-      const pending = this.#pending;
-      if (pending) {
-        this.#pending = undefined;
-        super.send(pending.body);
-      }
-      return super.abort();
-    }
-
-    send(body) {
-      if (this.#pending) {
-        throw new DOMException(
-          "The object's state must be OPENED and send() not yet called.",
-          "InvalidStateError",
-        );
-      }
-      if (
-        body == null ||
-        body === "" ||
-        !signsMethod(this.#method) ||
-        this.#headers.has(CONTENT_SHA256) ||
-        !isSameOrigin(this.#url) ||
-        // An XHR `Document` body is serialized by rules too involved to
-        // reproduce here, so it goes out as it would unpatched.
-        (typeof Document !== "undefined" && body instanceof Document)
-      ) {
-        return super.send(body);
-      }
-      const bytes = needsReading(body) ? undefined : bodyBytes(body);
-      if (bytes && (bytes.length <= SYNC_HASH_LIMIT || !this.#async)) {
-        this.setRequestHeader(CONTENT_SHA256, sha256Sync(bytes));
-        return super.send(body);
-      }
-      // A `Blob` or `FormData` can only be read asynchronously, which a
-      // synchronous request can't wait for, and a request that isn't `OPENED`
-      // has to throw now, not later: both go to the real `send` as they are.
-      if (!this.#async || this.readyState !== OPENED) {
-        return super.send(body);
-      }
-      const pending = { body };
-      this.#pending = pending;
-      this.#sendSigned(pending, bytes ? { bytes, body } : readBody(body));
-    }
-
-    async #sendSigned(pending, read) {
-      let signed;
-      try {
-        signed = await read;
-        signed.hash = await sha256Async(signed.bytes);
-      } catch {
-        // Unreadable: send it as it is, to fail as it would unpatched.
-      }
-      // Re-opened or aborted while hashing.
-      if (this.#pending !== pending) return;
-      this.#pending = undefined;
-      if (!signed) return super.send(pending.body);
-      // Through the same encoding as `fetch`: hashing `JSON.stringify` of a
-      // `FormData` or `Blob` hashed `{}` rather than the bytes XHR sends, and
-      // every such upload was a 403.
-      if (signed.contentType && !this.#headers.has("content-type")) {
-        this.setRequestHeader("content-type", signed.contentType);
-      }
-      this.setRequestHeader(CONTENT_SHA256, signed.hash);
-      super.send(signed.body);
-    }
+    originalFetch(url, {
+      method: "POST",
+      body: data ?? undefined,
+      headers: { [CONTENT_SHA256]: sha256Sync(bytes) },
+      keepalive: true,
+      credentials: "include",
+    }).catch(() => {});
+    return true;
   };
-  globalThis.XMLHttpRequest[PATCHED] = true;
+  signedSendBeacon[PATCHED] = true;
+  nav.sendBeacon = signedSendBeacon;
+}
+
+// Patch `XMLHttpRequest`, where there is one (a service worker has none). Its
+// prototype is patched in place, rather than the constructor replaced, so the
+// patch holds however the request is constructed: monitoring agents (New
+// Relic's browser agent, pace.js) swap in a constructor that returns a native
+// `XMLHttpRequest`, which a replaced constructor's methods never reach. State
+// is kept per request in `requests`, for the same reason.
+const XHR = globalThis.XMLHttpRequest;
+if (typeof XHR === "function" && !XHR.prototype.send[PATCHED]) {
+  const proto = XHR.prototype;
+  const { open, send, setRequestHeader, abort } = proto;
+  const OPENED = 1;
+  // Per request, since its last `open`: `method`; `sameOrigin`; `async`;
+  // `headers`, the lower-cased names the caller set (XHR appends a second
+  // value to a header rather than replacing it, so setting one the caller
+  // already has would send `<theirs>, <ours>`); `pending`, a send waiting on
+  // its body to be hashed; and `sent`, once the real `send` has run.
+  const requests = new WeakMap();
+
+  const realSend = (xhr, state, body) => {
+    const result = send.call(xhr, body);
+    if (state) state.sent = true;
+    return result;
+  };
+
+  const sendSigned = async (xhr, state, pending, read) => {
+    let signed;
+    try {
+      signed = await read;
+      signed.hash = await sha256Async(signed.bytes);
+    } catch {
+      // Unreadable: send it as it is, to fail as it would unpatched.
+    }
+    // Re-opened or aborted while hashing.
+    if (requests.get(xhr) !== state || state.pending !== pending) return;
+    state.pending = undefined;
+    if (!signed) return realSend(xhr, state, pending.body);
+    // A content type the caller set can't be replaced, as XHR would append
+    // ours to it. Theirs goes out, as it would unpatched, where a `FormData`
+    // body under a caller-set `multipart/form-data` has no boundary the
+    // server can match either.
+    if (signed.contentType && !state.headers.has("content-type")) {
+      xhr.setRequestHeader("content-type", signed.contentType);
+    }
+    xhr.setRequestHeader(CONTENT_SHA256, signed.hash);
+    return realSend(xhr, state, signed.body);
+  };
+
+  proto.open = function (method, url) {
+    // First, so a throwing `open` (a bad URL or a forbidden method) leaves
+    // the request, and the state kept for it here, as they were.
+    const result = open.apply(this, arguments);
+    requests.set(this, {
+      method: String(method).toUpperCase(),
+      sameOrigin: isSameOrigin(url),
+      // An omitted `async` is true; an explicit `undefined` is false.
+      async: arguments.length < 3 || Boolean(arguments[2]),
+      headers: new Set(),
+    });
+    return result;
+  };
+
+  proto.setRequestHeader = function (name, value) {
+    setRequestHeader.call(this, name, value);
+    requests.get(this)?.headers.add(String(name).toLowerCase());
+  };
+
+  proto.abort = function () {
+    // To the caller the request was sent, so it is owed the events an abort
+    // fires (`abort`, `loadend`), which an abort before the real `send` would
+    // not fire. Send it, then abort it at once.
+    const state = requests.get(this);
+    const pending = state?.pending;
+    if (pending) {
+      state.pending = undefined;
+      realSend(this, state, pending.body);
+    }
+    return abort.call(this);
+  };
+
+  proto.send = function (body) {
+    const state = requests.get(this);
+    if (state?.pending) {
+      throw new DOMException(
+        "The object's state must be OPENED and send() not yet called.",
+        "InvalidStateError",
+      );
+    }
+    const bodiless = body == null || body === "";
+    if (
+      !state ||
+      // Already sent, or not open: the real `send` throws, as it should.
+      state.sent ||
+      this.readyState !== OPENED ||
+      !state.sameOrigin ||
+      !needsHash(state.method, bodiless) ||
+      state.headers.has(CONTENT_SHA256) ||
+      // An XHR `Document` body is serialized by rules too involved to
+      // reproduce here, so it goes out as it would unpatched.
+      (typeof Document !== "undefined" && body instanceof Document)
+    ) {
+      return realSend(this, state, body);
+    }
+    const bytes = bodiless ? EMPTY_HASH_BYTES : syncBytes(body);
+    if (bytes && (bytes.length <= SYNC_HASH_LIMIT || !state.async)) {
+      this.setRequestHeader(CONTENT_SHA256, sha256Sync(bytes));
+      return realSend(this, state, body);
+    }
+    // A synchronous request can't wait for a `Blob` or `FormData` to be read,
+    // so it goes out unsigned (see the README).
+    if (!state.async) return realSend(this, state, body);
+    const pending = { body };
+    state.pending = pending;
+    void sendSigned(
+      this,
+      state,
+      pending,
+      bytes ? { bytes, body } : readBody(body),
+    );
+  };
+
+  proto.send[PATCHED] = true;
 }
