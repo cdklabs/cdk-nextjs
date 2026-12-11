@@ -1,6 +1,13 @@
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join as joinPath } from "node:path";
-import { CfnOutput, CfnResource, Duration, Stack, Token } from "aws-cdk-lib";
+import {
+  CfnOutput,
+  CfnResource,
+  Duration,
+  Names,
+  Stack,
+  Token,
+} from "aws-cdk-lib";
 import {
   CfnVPCBlockPublicAccessExclusion,
   GatewayVpcEndpointAwsService,
@@ -498,21 +505,27 @@ export class NextjsContainers extends Construct {
 
 /**
  * What names a subnet for as long as it exists, whether or not the stack has
- * an `env`. A subnet this app defines goes by its construct ID, which names
- * its own CloudFormation resource. An imported or looked-up subnet's
- * construct ID is only its position in the list, so it goes by its
- * Availability Zone (an ALB has one subnet per zone), else its ID; with
- * neither known at synth time, there's nothing stable to name it by.
+ * an `env`. A subnet this app defines goes by its unique construct ID, which
+ * names its own CloudFormation resource. An imported or looked-up subnet's
+ * construct ID is only its position in the list, so it goes by its ID, which
+ * never changes, else its Availability Zone (an ALB has one subnet per zone);
+ * with neither known at synth time, there's nothing stable to name it by.
  */
 function exclusionKey(subnet: ISubnet): string | undefined {
-  if (subnet instanceof Subnet) {
-    return subnet.node.id;
-  }
-  if (!Token.isUnresolved(subnet.availabilityZone)) {
-    return subnet.availabilityZone;
+  if (Subnet.isVpcSubnet(subnet)) {
+    return Names.nodeUniqueId(subnet.node);
   }
   if (!Token.isUnresolved(subnet.subnetId)) {
     return subnet.subnetId;
+  }
+  let availabilityZone: string | undefined;
+  try {
+    availabilityZone = subnet.availabilityZone;
+  } catch {
+    // An imported subnet given no zone throws on reading it.
+  }
+  if (availabilityZone && !Token.isUnresolved(availabilityZone)) {
+    return availabilityZone;
   }
   return undefined;
 }
