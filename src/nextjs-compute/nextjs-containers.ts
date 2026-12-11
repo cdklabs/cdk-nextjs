@@ -1,13 +1,6 @@
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join as joinPath } from "node:path";
-import {
-  CfnOutput,
-  CfnResource,
-  Duration,
-  Names,
-  Stack,
-  Token,
-} from "aws-cdk-lib";
+import { CfnOutput, CfnResource, Duration, Stack, Token } from "aws-cdk-lib";
 import {
   CfnVPCBlockPublicAccessExclusion,
   GatewayVpcEndpointAwsService,
@@ -376,7 +369,7 @@ export class NextjsContainers extends Construct {
       }
       if (keys.has(key)) {
         throw new Error(
-          `excludeFromVpcBlockPublicAccess found more than one of the Application Load Balancer's subnets in ${key}; an ALB takes one subnet per Availability Zone.`,
+          `excludeFromVpcBlockPublicAccess names more than one of the Application Load Balancer's subnets ${key}, so it can't tell their exclusions apart. ${fix}`,
         );
       }
       keys.add(key);
@@ -505,15 +498,22 @@ export class NextjsContainers extends Construct {
 
 /**
  * What names a subnet for as long as it exists, whether or not the stack has
- * an `env`. A subnet this app defines goes by its unique construct ID, which
- * names its own CloudFormation resource. An imported or looked-up subnet's
+ * an `env`, or the stack moves. A subnet this app defines goes by its path
+ * within its stack, which names its own CloudFormation resource. An imported or looked-up subnet's
  * construct ID is only its position in the list, so it goes by its ID, which
  * never changes, else its Availability Zone (an ALB has one subnet per zone);
  * with neither known at synth time, there's nothing stable to name it by.
  */
 function exclusionKey(subnet: ISubnet): string | undefined {
   if (Subnet.isVpcSubnet(subnet)) {
-    return Names.nodeUniqueId(subnet.node);
+    // Its path within its stack, as its own logical ID is made from, so moving
+    // the stack into a Stage or renaming its construct leaves it as it is.
+    const { scopes } = subnet.node;
+    const stack = Stack.of(subnet);
+    return scopes
+      .slice(scopes.indexOf(stack) + 1)
+      .map((scope) => scope.node.id)
+      .join("-");
   }
   if (!Token.isUnresolved(subnet.subnetId)) {
     return subnet.subnetId;
