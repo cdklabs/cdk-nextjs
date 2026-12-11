@@ -114,18 +114,15 @@ test.describe("request methods", () => {
     page,
     baseURL,
   }) => {
-    // The fetch patch once signed only POST and PUT, so on
-    // `NextjsGlobalFunctions` a PATCH with a body went out without
-    // `x-amz-content-sha256` and the Function URL answered 403 (#372). The
-    // DELETE handler ignores its body and answers 204, so its status is the
-    // assertion: a rejected one never reaches it.
+    // On `NextjsGlobalFunctions` a PATCH body reaches the app only if the
+    // page's fetch patch signs it (#372). The DELETE handler ignores its body
+    // and answers 204, so its status is the assertion: a rejected request
+    // never reaches it.
     //
-    // Except a DELETE with a body behind a Function URL with OAC, which is
-    // `InvalidSignatureException` whatever the viewer sends: the body's hash,
-    // the empty hash, `UNSIGNED-PAYLOAD` or no header (measured; a DELETE
-    // without a body is fine). The AWS docs only promise bodies on PUT and POST.
-    // Asserted rather than skipped, so a CloudFront that starts signing it shows
-    // up here.
+    // A DELETE with a body behind a Function URL with OAC is a 403 whatever
+    // the viewer sends (body hash, empty hash, `UNSIGNED-PAYLOAD` or no
+    // header); AWS documents bodies only for PUT and POST. Asserted rather
+    // than skipped, so a CloudFront that starts signing it shows up here.
     // `load` for the reason given on the POST case above.
     await page.goto("./", { waitUntil: "load" });
 
