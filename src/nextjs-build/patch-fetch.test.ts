@@ -21,6 +21,7 @@ class FakeXMLHttpRequest {
   calls: string[] = [];
   sentBody: unknown;
   sent: Promise<unknown>;
+  onreadystatechange?: () => void;
   private resolveSent!: (body: unknown) => void;
 
   constructor() {
@@ -34,6 +35,8 @@ class FakeXMLHttpRequest {
     }
     new URL(url, "https://example.com/");
     this.readyState = 1;
+    // A real `open` fires this synchronously, before it returns.
+    this.onreadystatechange?.();
   }
 
   send(body?: unknown) {
@@ -325,16 +328,116 @@ describe("patch-fetch", () => {
       },
     );
 
-    test("hashes a PATCH Request's own body when init is omitted", async () => {
-      const request = new Request("https://example.com/api", {
-        method: "PATCH",
-        body: "patched",
+    test.each(["PATCH", "DELETE"])(
+      "hashes a %s Request's own body when init is omitted",
+      async (method) => {
+        const request = new Request("https://example.com/api", {
+          method,
+          body: "patched",
+        });
+
+        await (global as any).window.fetch(request);
+
+        const headers = capturedInit!.headers as Headers;
+        expect(headers.get("x-amz-content-sha256")).toBe(sha256("patched"));
+      },
+    );
+
+    describe("where a Request has no body getter (Firefox)", () => {
+      const descriptor = Object.getOwnPropertyDescriptor(
+        Request.prototype,
+        "body",
+      )!;
+      beforeEach(() => {
+        delete (Request.prototype as any).body;
+      });
+      afterEach(() => {
+        Object.defineProperty(Request.prototype, "body", descriptor);
       });
 
-      await (global as any).window.fetch(request);
+      test.each(["POST", "PATCH"])(
+        "reads a %s Request's body to sign it",
+        async (method) => {
+          const request = new Request("https://example.com/api", {
+            method,
+            body: "from firefox",
+          });
+
+          await (global as any).window.fetch(request);
+
+          const headers = capturedInit!.headers as Headers;
+          expect(headers.get("x-amz-content-sha256")).toBe(
+            sha256("from firefox"),
+          );
+        },
+      );
+
+      test("passes a bodiless PATCH Request through once read", async () => {
+        const request = new Request("https://example.com/api", {
+          method: "PATCH",
+        });
+
+        await (global as any).window.fetch(request);
+
+        expect(originalFetch).toHaveBeenCalledWith(request, undefined);
+      });
+
+      test("signs a bodiless POST Request with the empty hash", async () => {
+        await (global as any).window.fetch(
+          new Request("https://example.com/api", { method: "POST" }),
+        );
+
+        const headers = capturedInit!.headers as Headers;
+        expect(headers.get("x-amz-content-sha256")).toBe(sha256(""));
+      });
+    });
+
+    test("hashes a Blob from another realm over its bytes", async () => {
+      // A same-origin iframe's `Blob` fails `instanceof Blob` here.
+      const foreignBlob = {
+        [Symbol.toStringTag]: "Blob",
+        arrayBuffer: async () => new TextEncoder().encode("iframe").buffer,
+      };
+
+      await (global as any).window.fetch("https://example.com/api", {
+        method: "POST",
+        body: foreignBlob,
+      });
 
       const headers = capturedInit!.headers as Headers;
-      expect(headers.get("x-amz-content-sha256")).toBe(sha256("patched"));
+      expect(headers.get("x-amz-content-sha256")).toBe(sha256("iframe"));
+    });
+
+    test("sends the bytes it hashed when a large buffer body is refilled", async () => {
+      const buffer = new Uint8Array(200 * 1024).fill(1);
+
+      const sent = (global as any).window.fetch("https://example.com/api", {
+        method: "PUT",
+        body: buffer,
+      });
+      buffer.fill(2);
+      await sent;
+
+      const body = capturedInit!.body as Uint8Array;
+      expect(body.every((byte) => byte === 1)).toBe(true);
+      const headers = capturedInit!.headers as Headers;
+      expect(headers.get("x-amz-content-sha256")).toBe(sha256(body));
+    });
+
+    test("rejects with the abort reason while a stream body is still read", async () => {
+      const controller = new AbortController();
+      const neverCloses = new ReadableStream({ start() {} });
+
+      const sent = (global as any).window.fetch("https://example.com/api", {
+        method: "POST",
+        body: neverCloses,
+        duplex: "half",
+        signal: controller.signal,
+      });
+      controller.abort();
+
+      await expect(sent).rejects.toMatchObject({ name: "AbortError" });
+      expect(originalFetch).not.toHaveBeenCalled();
     });
 
     test.each(["GET", "HEAD"])(
@@ -852,6 +955,37 @@ describe("patch-fetch", () => {
       expect(xhr.calls).toEqual(["send", "abort"]);
     });
 
+    test("signs a send made from the readystatechange that open fires", () => {
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.onreadystatechange = () => xhr.send("from the handler");
+      xhr.open("PATCH", "https://example.com/api");
+
+      expect(xhr.calls).toEqual(["send"]);
+      expect(xhr.header("x-amz-content-sha256")).toEqual([
+        sha256("from the handler"),
+      ]);
+    });
+
+    test("throws InvalidStateError from setRequestHeader while a send is hashing", () => {
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.open("POST", "https://example.com/api");
+      xhr.send(new Blob(["bytes"]));
+
+      expect(() => xhr.setRequestHeader("x-late", "1")).toThrow(
+        expect.objectContaining({ name: "InvalidStateError" }),
+      );
+    });
+
+    test("sends a Document body unsigned, as it would unpatched", () => {
+      const document = { nodeType: 9 };
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.open("POST", "https://example.com/api");
+      xhr.send(document);
+
+      expect(xhr.sentBody).toBe(document);
+      expect(xhr.requestHeaders).toEqual([]);
+    });
+
     test("drops a send that is still hashing when the request is re-opened", async () => {
       const xhr = new (global as any).window.XMLHttpRequest();
       xhr.open("POST", "https://example.com/api");
@@ -905,6 +1039,29 @@ describe("patch-fetch", () => {
 
       expect(nativeBeacon).toHaveBeenCalledWith(url, data);
       expect(originalFetch).not.toHaveBeenCalled();
+    });
+
+    test("leaves beacons to the real sendBeacon without keepalive fetches", () => {
+      // Firefox before 133, where a fetch would be cancelled with the page.
+      const descriptor = Object.getOwnPropertyDescriptor(
+        Request.prototype,
+        "keepalive",
+      )!;
+      delete (Request.prototype as any).keepalive;
+      try {
+        jest.resetModules();
+        installScope();
+        const nativeBeacon = (global as any).navigator.sendBeacon;
+        // eslint-disable-next-line @typescript-eslint/no-require-imports -- re-executed without keepalive
+        require("./patch-fetch.js");
+
+        (global as any).navigator.sendBeacon("/api/vitals", "x");
+
+        expect(nativeBeacon).toHaveBeenCalledWith("/api/vitals", "x");
+        expect(originalFetch).not.toHaveBeenCalled();
+      } finally {
+        Object.defineProperty(Request.prototype, "keepalive", descriptor);
+      }
     });
   });
 });

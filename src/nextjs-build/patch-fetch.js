@@ -14,10 +14,11 @@
 //
 // Some requests can't be signed from here, and the README's Limitations list
 // them rather than this patch working around them: anything sent before this
-// runs (a native form POST before hydration), and a body that can only be read
-// asynchronously where the request can't wait for it (a synchronous XHR, a
-// `keepalive` fetch or a `sendBeacon` with a `Blob`, `FormData` or `Request`
-// body).
+// runs (a native form POST before hydration), a body that can only be read
+// asynchronously where the request can't wait for it (a synchronous XHR or a
+// `sendBeacon` with a `Blob` or `FormData` body), and an XHR `Document` body.
+// A `keepalive` fetch with such a body waits to be signed, so it may not go
+// out at all if the page unloads first.
 //
 // Written against `globalThis`, not `window`, because the chunks this is
 // prepended to do not all run on the main thread. Turbopack emits its web-worker
@@ -170,16 +171,25 @@ function isSameOrigin(url) {
   return new URL(url, base).origin === location.origin;
 }
 
+// Whether `value` is one of `types`, by its brand rather than `instanceof`,
+// so that a body made in another realm (a same-origin iframe's `Blob`) is
+// still known.
+function is(value, ...types) {
+  const tag = Object.prototype.toString.call(value).slice(8, -1);
+  return types.includes(tag);
+}
+const isBlob = (body) => is(body, "Blob", "File");
+const isBuffer = (body) => is(body, "ArrayBuffer") || ArrayBuffer.isView(body);
+
 // The exact bytes a body is sent as, when they can be had without waiting,
 // which is what the hash has to cover; `undefined` for a `Blob`, `FormData` or
 // stream, which only `readBody` can read. Anything that is not a string,
 // buffer or `URLSearchParams` is sent stringified, so hash what it stringifies
 // to.
 function syncBytes(body) {
-  if (body instanceof Blob || body instanceof FormData) return undefined;
-  if (body instanceof ReadableStream) return undefined;
+  if (isBlob(body) || is(body, "FormData", "ReadableStream")) return undefined;
   if (typeof body === "string") return new TextEncoder().encode(body);
-  if (body instanceof ArrayBuffer) return new Uint8Array(body);
+  if (is(body, "ArrayBuffer")) return new Uint8Array(body);
   if (ArrayBuffer.isView(body)) {
     // A typed array or `DataView` is sent as the bytes it views.
     return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
@@ -198,7 +208,7 @@ function syncBytes(body) {
 //   sent (see the README). A Function URL buffers the request body before it
 //   invokes the function anyway, so no streaming upload is lost.
 async function readBody(body) {
-  if (body instanceof Blob) {
+  if (isBlob(body)) {
     return { bytes: new Uint8Array(await body.arrayBuffer()), body };
   }
   // Via `Response`, so a `FormData`'s File/Blob parts survive as bytes.
@@ -207,11 +217,34 @@ async function readBody(body) {
   return {
     bytes,
     body: bytes,
-    contentType:
-      body instanceof FormData
-        ? (encoded.headers.get("content-type") ?? undefined)
-        : undefined,
+    contentType: is(body, "FormData")
+      ? (encoded.headers.get("content-type") ?? undefined)
+      : undefined,
   };
+}
+
+// A body whose bytes are already in hand but whose request waits on
+// `sha256Async`. The real `fetch` and `send` copy a buffer body when called,
+// so a caller may refill it straight after; copy it here too, and send the
+// copy, so the bytes sent are the bytes hashed.
+function deferredBody(body, bytes) {
+  if (!isBuffer(body)) return { bytes, body };
+  const copy = bytes.slice();
+  return { bytes: copy, body: copy };
+}
+
+// `promise`, unless `signal` aborts first: the real `fetch` rejects with the
+// signal's reason however far it got.
+function abortable(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", onAbort));
+  });
 }
 
 // `RequestInit` members, read one by one: an `init` can be a `Request`, whose
@@ -261,9 +294,14 @@ function signFetch(input, init) {
   // "POST", body }))` has no `init` at all, and went out unsigned.
   const request = input instanceof Request ? input : undefined;
   const method = String(init?.method ?? request?.method ?? "GET").toUpperCase();
-  // A `null` body in `init` leaves a `Request`'s own in place.
+  // A `null` body in `init` leaves a `Request`'s own in place. Firefox has no
+  // `Request.body`, so there one that may carry a body has to be read to tell.
   const body = init?.body;
-  const bodyFromRequest = body == null && request?.body != null;
+  const bodyFromRequest =
+    body == null &&
+    request !== undefined &&
+    (request.body != null ||
+      (!("body" in request) && method !== "GET" && method !== "HEAD"));
   const bodiless = !bodyFromRequest && (body == null || body === "");
   if (
     !needsHash(method, bodiless) ||
@@ -282,16 +320,18 @@ function signFetch(input, init) {
 
   if (bodyFromRequest) {
     // Read from a clone, so the request's own body is still there to send.
-    const read = request
-      .clone()
-      .arrayBuffer()
-      .then((buffer) => ({ bytes: new Uint8Array(buffer) }));
-    return signAsync(input, init, changes, read);
+    const read = request.clone().arrayBuffer();
+    return abortable(read, init?.signal ?? request.signal).then((buffer) =>
+      // Read to tell (Firefox), and it had none.
+      buffer.byteLength === 0 && !needsHash(method, true)
+        ? originalFetch(input, init)
+        : signAsync(input, init, changes, { bytes: new Uint8Array(buffer) }),
+    );
   }
   const bytes = bodiless ? EMPTY_HASH_BYTES : syncBytes(body);
   if (!bytes) return signAsync(input, init, changes, readBody(body));
   if (bytes.length > SYNC_HASH_LIMIT) {
-    return signAsync(input, init, changes, Promise.resolve({ bytes }));
+    return signAsync(input, init, changes, deferredBody(body, bytes));
   }
   // Hashed and sent in the caller's own task: see `sha256Sync`.
   headers.set(CONTENT_SHA256, sha256Sync(bytes));
@@ -301,9 +341,17 @@ function signFetch(input, init) {
 // Sign and send once `read` has the body's bytes, and the `body` to send in
 // place of the original if it can't be sent as-is (see `readBody`).
 async function signAsync(input, init, changes, read) {
-  const { bytes, body, contentType } = await read;
+  const signal =
+    init?.signal ?? (input instanceof Request ? input.signal : undefined);
+  const { bytes, body, contentType } = await abortable(
+    Promise.resolve(read),
+    signal,
+  );
   if (contentType) changes.headers.set("content-type", contentType);
-  changes.headers.set(CONTENT_SHA256, await sha256Async(bytes));
+  changes.headers.set(
+    CONTENT_SHA256,
+    await abortable(sha256Async(bytes), signal),
+  );
   if (body !== undefined) changes.body = body;
   return originalFetch(input, withInit(init, changes));
 }
@@ -318,15 +366,23 @@ if (!originalFetch[PATCHED]) {
 // body, content type and credentials, and it still outlives the page. Only a
 // body that can be hashed in the caller's task qualifies, as the page may be
 // gone by the next one; a `Blob` or `FormData` beacon goes out unsigned, as
-// before. Unlike the real `sendBeacon`, this can't tell when the browser's
-// 64 KiB keepalive quota is used up, so it reports `true` for a beacon the
-// browser then drops.
+// before. So does every beacon in a browser without `keepalive` fetches
+// (Firefox before 133), where the fetch would be cancelled with the page.
+// Unlike the real `sendBeacon`, this can't tell when the browser's 64 KiB
+// keepalive quota is used up, so it reports `true` for a beacon the browser
+// then drops.
 const nav = globalThis.navigator;
 if (typeof nav?.sendBeacon === "function" && !nav.sendBeacon[PATCHED]) {
   const originalSendBeacon = nav.sendBeacon;
+  const keepalive = "keepalive" in Request.prototype;
   const signedSendBeacon = function sendBeacon(url, data) {
     const bytes = data == null ? EMPTY_HASH_BYTES : syncBytes(data);
-    if (!bytes || bytes.length > SYNC_HASH_LIMIT || !isSameOrigin(url)) {
+    if (
+      !keepalive ||
+      !bytes ||
+      bytes.length > SYNC_HASH_LIMIT ||
+      !isSameOrigin(url)
+    ) {
       return originalSendBeacon.call(nav, url, data);
     }
     originalFetch(url, {
@@ -360,6 +416,12 @@ if (typeof XHR === "function" && !XHR.prototype.send[PATCHED]) {
   // its body to be hashed; and `sent`, once the real `send` has run.
   const requests = new WeakMap();
 
+  const alreadySent = () =>
+    new DOMException(
+      "The object's state must be OPENED and send() not yet called.",
+      "InvalidStateError",
+    );
+
   const realSend = (xhr, state, body) => {
     const result = send.call(xhr, body);
     if (state) state.sent = true;
@@ -390,20 +452,36 @@ if (typeof XHR === "function" && !XHR.prototype.send[PATCHED]) {
   };
 
   proto.open = function (method, url) {
-    // First, so a throwing `open` (a bad URL or a forbidden method) leaves
-    // the request, and the state kept for it here, as they were.
-    const result = open.apply(this, arguments);
+    // Set before the real `open`, which fires `readystatechange` with the
+    // request already OPENED: a handler that sends from there must find this
+    // request's state. A throwing `open` (a bad URL or a forbidden method)
+    // puts the earlier state back, leaving the request as it was.
+    const previous = requests.get(this);
+    let sameOrigin = false;
+    try {
+      sameOrigin = isSameOrigin(url);
+    } catch {
+      // A bad URL: the real `open` throws its own error for it.
+    }
     requests.set(this, {
       method: String(method).toUpperCase(),
-      sameOrigin: isSameOrigin(url),
+      sameOrigin,
       // An omitted `async` is true; an explicit `undefined` is false.
       async: arguments.length < 3 || Boolean(arguments[2]),
       headers: new Set(),
     });
-    return result;
+    try {
+      return open.apply(this, arguments);
+    } catch (error) {
+      if (previous) requests.set(this, previous);
+      else requests.delete(this);
+      throw error;
+    }
   };
 
   proto.setRequestHeader = function (name, value) {
+    // Sent, as far as the caller knows, so too late, as it is natively.
+    if (requests.get(this)?.pending) throw alreadySent();
     setRequestHeader.call(this, name, value);
     requests.get(this)?.headers.add(String(name).toLowerCase());
   };
@@ -423,12 +501,7 @@ if (typeof XHR === "function" && !XHR.prototype.send[PATCHED]) {
 
   proto.send = function (body) {
     const state = requests.get(this);
-    if (state?.pending) {
-      throw new DOMException(
-        "The object's state must be OPENED and send() not yet called.",
-        "InvalidStateError",
-      );
-    }
+    if (state?.pending) throw alreadySent();
     const bodiless = body == null || body === "";
     if (
       !state ||
@@ -439,8 +512,8 @@ if (typeof XHR === "function" && !XHR.prototype.send[PATCHED]) {
       !needsHash(state.method, bodiless) ||
       state.headers.has(CONTENT_SHA256) ||
       // An XHR `Document` body is serialized by rules too involved to
-      // reproduce here, so it goes out as it would unpatched.
-      (typeof Document !== "undefined" && body instanceof Document)
+      // reproduce here, so it goes out unsigned (see the README).
+      body?.nodeType === 9
     ) {
       return realSend(this, state, body);
     }
@@ -458,7 +531,7 @@ if (typeof XHR === "function" && !XHR.prototype.send[PATCHED]) {
       this,
       state,
       pending,
-      bytes ? { bytes, body } : readBody(body),
+      bytes ? deferredBody(body, bytes) : readBody(body),
     );
   };
 
