@@ -7,6 +7,11 @@ import type { NextjsType } from '../';
  */
 export interface OptionalNextjsContainersProps {
   /**
+   * @default false
+   * @stability stable
+   */
+  readonly excludeFromVpcBlockPublicAccess?: boolean;
+  /**
    * Bring your own ECS cluster.
    * When provided, cdk-nextjs will skip creating
    * a new cluster and VPC gateway endpoints. The cluster is passed directly

@@ -92,6 +92,8 @@ class LoadTestStack extends Stack {
         const containers = new NextjsGlobalContainers(this, "Nextjs", {
           buildDirectory,
           healthCheckPath,
+          // The ALB keeps its traffic when VPC Block Public Access is on.
+          excludeFromVpcBlockPublicAccess: true,
         });
         scaleOnCpu(containers.nextjsContainers.albFargateService);
         nextjs = containers;
@@ -101,6 +103,8 @@ class LoadTestStack extends Stack {
         const containers = new NextjsRegionalContainers(this, "Nextjs", {
           buildDirectory,
           healthCheckPath,
+          // The ALB keeps its traffic when VPC Block Public Access is on.
+          excludeFromVpcBlockPublicAccess: true,
         });
         scaleOnCpu(containers.nextjsContainers.albFargateService);
         requireCookie(containers.nextjsContainers.albFargateService);

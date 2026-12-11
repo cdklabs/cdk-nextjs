@@ -18,6 +18,7 @@ import {
 } from "aws-cdk-lib/aws-cloudfront";
 import { HttpOrigin } from "aws-cdk-lib/aws-cloudfront-origins";
 import { Vpc } from "aws-cdk-lib/aws-ec2";
+import { ApplicationLoadBalancer } from "aws-cdk-lib/aws-elasticloadbalancingv2";
 import { Role, ServicePrincipal } from "aws-cdk-lib/aws-iam";
 import {
   Architecture,
@@ -1343,6 +1344,66 @@ describe.each([
     });
     expect(app.nextjsContainers.ecsCluster.vpc).toBe(vpc);
     Template.fromStack(stack).resourceCountIs("AWS::EC2::VPC", 1);
+  });
+
+  describe("excludeFromVpcBlockPublicAccess", () => {
+    function exclusions(template: Template) {
+      return Object.values(
+        template.findResources("AWS::EC2::VPCBlockPublicAccessExclusion"),
+      ).map((exclusion) => exclusion.Properties);
+    }
+
+    it("creates no exclusion by default", () => {
+      const stack = new Stack(new App(), "Stack", {
+        env: { account: "123456789012", region: "us-east-1" },
+      });
+      new RootConstruct(stack, "App", {
+        buildDirectory: buildDir,
+        healthCheckPath: "/api/health",
+      });
+      expect(exclusions(Template.fromStack(stack))).toEqual([]);
+    });
+
+    it("excludes the ALB's subnets, and only those, bidirectionally", () => {
+      const stack = new Stack(new App(), "Stack", {
+        env: { account: "123456789012", region: "us-east-1" },
+      });
+      new RootConstruct(stack, "App", {
+        buildDirectory: buildDir,
+        healthCheckPath: "/api/health",
+        excludeFromVpcBlockPublicAccess: true,
+      });
+      const template = Template.fromStack(stack);
+      const [loadBalancer] = Object.values(
+        template.findResources("AWS::ElasticLoadBalancingV2::LoadBalancer"),
+      );
+      const albSubnets = loadBalancer.Properties.Subnets;
+      expect(albSubnets.length).toBeGreaterThan(0);
+      expect(exclusions(template)).toEqual(
+        albSubnets.map((subnetId: unknown) => ({
+          InternetGatewayExclusionMode: "allow-bidirectional",
+          SubnetId: subnetId,
+        })),
+      );
+    });
+
+    it("refuses an ALB it didn't create", () => {
+      const stack = new Stack(new App(), "Stack", {
+        env: { account: "123456789012", region: "us-east-1" },
+      });
+      const vpc = new Vpc(stack, "Vpc");
+      const alb = new ApplicationLoadBalancer(stack, "Alb", { vpc });
+      expect(
+        () =>
+          new RootConstruct(stack, "App", {
+            alb,
+            buildDirectory: buildDir,
+            healthCheckPath: "/api/health",
+            excludeFromVpcBlockPublicAccess: true,
+            overrides: { nextjsContainers: { ecsClusterProps: { vpc } } },
+          }),
+      ).toThrow(/Application Load Balancer you bring/);
+    });
   });
 });
 

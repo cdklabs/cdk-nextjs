@@ -1,5 +1,6 @@
 import { Stack, StackProps } from "aws-cdk-lib";
 import {
+  CfnVPCBlockPublicAccessExclusion,
   GatewayVpcEndpointAwsService,
   SubnetType,
   Vpc,
@@ -64,6 +65,19 @@ export class SharedInfraStack extends Stack {
     const alb = new ApplicationLoadBalancer(this, "Alb", {
       vpc,
       internetFacing: true,
+    });
+    // A brought ALB is outside cdk-nextjs's `excludeFromVpcBlockPublicAccess`,
+    // so exclude its (public) subnets here to keep its traffic when VPC Block
+    // Public Access is on.
+    vpc.publicSubnets.forEach((subnet, index) => {
+      new CfnVPCBlockPublicAccessExclusion(
+        this,
+        `AlbVpcBlockPublicAccessExclusion${index}`,
+        {
+          internetGatewayExclusionMode: "allow-bidirectional",
+          subnetId: subnet.subnetId,
+        },
+      );
     });
 
     const listener = alb.addListener("HttpListener", {

@@ -9,6 +9,7 @@ import {
 } from "aws-cdk-lib";
 import {
   BlockDeviceVolume,
+  CfnVPCBlockPublicAccessExclusion,
   Instance,
   InstanceType,
   MachineImage,
@@ -46,6 +47,16 @@ class LoadTestRunnerStack extends Stack {
       ...(availabilityZone ? { availabilityZones: [availabilityZone] } : { maxAzs: 1 }),
       natGateways: 0,
       subnetConfiguration: [{ name: "public", subnetType: SubnetType.PUBLIC }],
+    });
+    // The instances reach the stacks under test through the internet gateway
+    // (there is no NAT gateway), which VPC Block Public Access blocks in either
+    // mode. Egress-only exclusions apply in bidirectional mode alone, so the
+    // exclusion is bidirectional; the security group still takes no inbound.
+    vpc.publicSubnets.forEach((subnet, index) => {
+      new CfnVPCBlockPublicAccessExclusion(this, `VpcBlockPublicAccessExclusion${index}`, {
+        internetGatewayExclusionMode: "allow-bidirectional",
+        subnetId: subnet.subnetId,
+      });
     });
     const securityGroup = new SecurityGroup(this, "SecurityGroup", {
       vpc,

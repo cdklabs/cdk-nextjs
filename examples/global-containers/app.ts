@@ -29,6 +29,8 @@ export class GlobalContainersStack extends Stack {
     const nextjs = new NextjsGlobalContainers(this, "Nextjs", {
       healthCheckPath: "/api/health",
       buildDirectory: join(import.meta.dirname, "..", "app-playground"),
+      // The ALB keeps its traffic when VPC Block Public Access is on.
+      excludeFromVpcBlockPublicAccess: true,
       overrides: {
         nextjsContainers: {
           taskImageOptions: {

@@ -1,7 +1,10 @@
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join as joinPath } from "node:path";
-import { CfnOutput, CfnResource, Duration, Stack } from "aws-cdk-lib";
-import { GatewayVpcEndpointAwsService } from "aws-cdk-lib/aws-ec2";
+import { CfnOutput, CfnResource, Duration, Stack, Token } from "aws-cdk-lib";
+import {
+  CfnVPCBlockPublicAccessExclusion,
+  GatewayVpcEndpointAwsService,
+} from "aws-cdk-lib/aws-ec2";
 import { DockerImageAsset } from "aws-cdk-lib/aws-ecr-assets";
 import {
   AwsLogDriverMode,
@@ -19,6 +22,7 @@ import {
 } from "aws-cdk-lib/aws-ecs-patterns";
 import {
   ApplicationProtocolVersion,
+  CfnLoadBalancer,
   IApplicationLoadBalancer,
 } from "aws-cdk-lib/aws-elasticloadbalancingv2";
 import { Architecture } from "aws-cdk-lib/aws-lambda";
@@ -66,6 +70,11 @@ export interface NextjsContainersProps extends NextjsComputeBaseProps {
    */
   readonly ecsCluster?: ICluster;
   /**
+   * @see NextjsGlobalContainersProps.excludeFromVpcBlockPublicAccess
+   * @default false
+   */
+  readonly excludeFromVpcBlockPublicAccess?: boolean;
+  /**
    * Path to an API Route Handler that returns HTTP 200, used by the ALB target
    * group and the ECS container health check. Both hit the app directly, so this
    * is the path including the app's `basePath` — the root constructs prefix their
@@ -110,6 +119,9 @@ export class NextjsContainers extends Construct {
       }
     }
     this.albFargateService = this.createAlbFargateSevice();
+    if (props.excludeFromVpcBlockPublicAccess) {
+      this.excludeAlbSubnetsFromVpcBlockPublicAccess();
+    }
     this.configureHealthCheck();
     this.url = this.getUrl();
   }
@@ -298,6 +310,39 @@ export class NextjsContainers extends Construct {
       );
     }
     return albFargateService;
+  }
+  /**
+   * One bidirectional VPC Block Public Access exclusion per subnet of the ALB,
+   * read off the synthesized load balancer so subnets picked through overrides
+   * are the ones excluded. The tasks' own subnets stay under VPC BPA: their
+   * outbound traffic goes through the NAT gateway, which ingress-only VPC BPA
+   * allows.
+   */
+  private excludeAlbSubnetsFromVpcBlockPublicAccess(): void {
+    const fix =
+      "Exclude its subnets yourself with CfnVPCBlockPublicAccessExclusion, and leave the prop unset.";
+    if (
+      this.props.alb ||
+      this.props.overrides?.albFargateServiceProps?.loadBalancer
+    ) {
+      throw new Error(
+        `excludeFromVpcBlockPublicAccess can't find the subnets of an Application Load Balancer you bring. ${fix}`,
+      );
+    }
+    const { subnets } = this.albFargateService.loadBalancer.node
+      .defaultChild as CfnLoadBalancer;
+    if (!subnets || Token.isUnresolved(subnets)) {
+      throw new Error(
+        `excludeFromVpcBlockPublicAccess needs the Application Load Balancer's subnets at synth time. ${fix}`,
+      );
+    }
+    subnets.forEach((subnetId, index) => {
+      new CfnVPCBlockPublicAccessExclusion(
+        this,
+        `VpcBlockPublicAccessExclusion${index}`,
+        { internetGatewayExclusionMode: "allow-bidirectional", subnetId },
+      );
+    });
   }
   /**
    * Configure health checks for containers at ALB and ECS level. This ensures
