@@ -321,11 +321,11 @@ export class NextjsContainers extends Construct {
    * are the ones excluded. For Global, the internal ALB's subnets are by
    * default the private ones the tasks run in, so those are excluded too;
    * they have no route to the internet gateway. Each exclusion is named after
-   * its subnet, not its place in the list: a subnet takes one exclusion, and
-   * CloudFormation creates a replacement before deleting the old one, so a
-   * shifted list would collide. The ALB depends on the exclusions, so the
-   * service and CloudFront's VPC origin, which wait for the ALB, only come up
-   * once traffic can reach it.
+   * its subnet, so it keeps its logical ID when the ALB's subnets change: a
+   * subnet takes one exclusion, and an exclusion whose logical ID changed
+   * would be created before its old copy is deleted. The ALB depends on the
+   * exclusions, so the service and CloudFront's VPC origin, which wait for the
+   * ALB, only come up once traffic can reach it.
    */
   private excludeAlbSubnetsFromVpcBlockPublicAccess(): void {
     const fix =

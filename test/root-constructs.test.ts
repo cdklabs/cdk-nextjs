@@ -1405,10 +1405,9 @@ describe.each([
       ).toThrow(/Application Load Balancer you bring/);
     });
 
-    // A subnet takes one exclusion, and CloudFormation creates a replacement
-    // before deleting the old one, so an exclusion must keep its logical ID
-    // when the ALB's subnet list shifts.
-    it("names each exclusion after its subnet, not its place in the list", () => {
+    // A subnet takes one exclusion, and an exclusion whose logical ID changed
+    // would be created before its old copy is deleted.
+    it("keeps each exclusion's logical ID when the ALB's subnets shift", () => {
       function exclusionIdsBySubnet(zones: string[]) {
         const stack = new Stack(new App(), "Stack", {
           env: { account: "123456789012", region: "us-east-1" },
