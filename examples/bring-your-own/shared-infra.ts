@@ -66,9 +66,8 @@ export class SharedInfraStack extends Stack {
       vpc,
       internetFacing: true,
     });
-    // Exclude the ALB's (public) subnets to keep its traffic when VPC Block
-    // Public Access is on.
-    excludeFromVpcBlockPublicAccess(alb, vpc.publicSubnets);
+    // The ALB keeps its traffic when VPC Block Public Access is on.
+    excludeFromVpcBlockPublicAccess(vpc, alb);
 
     const listener = alb.addListener("HttpListener", {
       port: 80,

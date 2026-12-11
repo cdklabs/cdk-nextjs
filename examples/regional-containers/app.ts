@@ -43,12 +43,11 @@ export class RegionalContainersStack extends Stack {
         },
       },
     });
-    // The internet-facing ALB keeps its traffic when VPC Block Public Access is
-    // on. Its public subnets also hold the NAT gateways, so the tasks keep
-    // outbound access in bidirectional mode too.
+    // The internet-facing ALB keeps its traffic, and the tasks their NAT
+    // gateways, when VPC Block Public Access is on.
     excludeFromVpcBlockPublicAccess(
+      nextjs.nextjsContainers.ecsCluster.vpc,
       nextjs.nextjsContainers.albFargateService.loadBalancer,
-      nextjs.nextjsContainers.ecsCluster.vpc.publicSubnets,
     );
     nextjs.nextjsContainers.ecsCluster.vpc.addFlowLog("s3FlowLogs", {
       destination: FlowLogDestination.toS3(logsBucket, "vpc-addtl-flow-logs"),

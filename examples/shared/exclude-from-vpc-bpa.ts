@@ -1,29 +1,25 @@
-import { Stack } from "aws-cdk-lib";
-import { CfnVPCBlockPublicAccessExclusion, ISubnet } from "aws-cdk-lib/aws-ec2";
+import { CfnVPCBlockPublicAccessExclusion, IVpc } from "aws-cdk-lib/aws-ec2";
 import { IConstruct } from "constructs";
 
 /**
- * Exempts the ALB's subnets from VPC Block Public Access, one bidirectional
- * exclusion per subnet in the ALB's stack (which here also defines the VPC),
- * and makes the ALB wait for them, so the service and CloudFront's VPC origin
- * only come up once traffic can reach it. Each exclusion is named after its
- * subnet, so it keeps its logical ID when subnets are added or removed: a
- * subnet takes one exclusion, and a renamed one is created before its old copy
- * is deleted.
+ * Exempts the whole VPC from VPC Block Public Access with one bidirectional
+ * exclusion, and makes `dependent` (the ALB) wait for it, so the service and
+ * CloudFront's VPC origin only come up once traffic can reach it. One
+ * exclusion per VPC keeps the count down (an account gets 50 per Region) and
+ * also covers the NAT gateways' subnets. It's a child of the VPC, so its
+ * logical ID is stable and it lives in the VPC's stack.
  */
 export function excludeFromVpcBlockPublicAccess(
-  loadBalancer: IConstruct,
-  subnets: ISubnet[],
+  vpc: IVpc,
+  dependent: IConstruct,
 ) {
-  for (const subnet of subnets) {
-    const exclusion = new CfnVPCBlockPublicAccessExclusion(
-      Stack.of(loadBalancer),
-      `VpcBlockPublicAccessExclusion-${subnet.node.id}`,
-      {
-        internetGatewayExclusionMode: "allow-bidirectional",
-        subnetId: subnet.subnetId,
-      },
-    );
-    loadBalancer.node.addDependency(exclusion);
-  }
+  const exclusion = new CfnVPCBlockPublicAccessExclusion(
+    vpc,
+    "BlockPublicAccessExclusion",
+    {
+      internetGatewayExclusionMode: "allow-bidirectional",
+      vpcId: vpc.vpcId,
+    },
+  );
+  dependent.node.addDependency(exclusion);
 }

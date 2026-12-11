@@ -7,7 +7,7 @@ import {
   ResponseType,
   RestApi,
 } from "aws-cdk-lib/aws-apigateway";
-import { CfnVPCBlockPublicAccessExclusion, ISubnet } from "aws-cdk-lib/aws-ec2";
+import { CfnVPCBlockPublicAccessExclusion, IVpc } from "aws-cdk-lib/aws-ec2";
 import { ApplicationLoadBalancedFargateService } from "aws-cdk-lib/aws-ecs-patterns";
 import {
   ListenerAction,
@@ -95,11 +95,10 @@ class LoadTestStack extends Stack {
           healthCheckPath,
         });
         // CloudFront keeps reaching the internal ALB when VPC Block Public
-        // Access is on (ingress-only mode; bidirectional also needs the NAT
-        // gateway's subnets excluded).
+        // Access is on.
         excludeFromVpcBlockPublicAccess(
+          containers.nextjsContainers.ecsCluster.vpc,
           containers.nextjsContainers.albFargateService.loadBalancer,
-          containers.nextjsContainers.ecsCluster.vpc.privateSubnets,
         );
         scaleOnCpu(containers.nextjsContainers.albFargateService);
         nextjs = containers;
@@ -112,8 +111,8 @@ class LoadTestStack extends Stack {
         });
         // The ALB keeps its traffic when VPC Block Public Access is on.
         excludeFromVpcBlockPublicAccess(
+          containers.nextjsContainers.ecsCluster.vpc,
           containers.nextjsContainers.albFargateService.loadBalancer,
-          containers.nextjsContainers.ecsCluster.vpc.publicSubnets,
         );
         scaleOnCpu(containers.nextjsContainers.albFargateService);
         requireCookie(containers.nextjsContainers.albFargateService);
@@ -153,25 +152,23 @@ class LoadTestStack extends Stack {
 }
 
 /**
- * One bidirectional VPC Block Public Access exclusion per ALB subnet, named
- * after its subnet so its logical ID survives subnets being added or removed
- * (a subnet takes one exclusion). The ALB waits for them.
+ * One bidirectional VPC Block Public Access exclusion for the whole VPC (an
+ * account gets 50 per Region), a child of the VPC so its logical ID is stable.
+ * The ALB waits for it.
  */
 function excludeFromVpcBlockPublicAccess(
-  loadBalancer: IConstruct,
-  subnets: ISubnet[],
+  vpc: IVpc,
+  dependent: IConstruct,
 ): void {
-  for (const subnet of subnets) {
-    const exclusion = new CfnVPCBlockPublicAccessExclusion(
-      Stack.of(loadBalancer),
-      `VpcBlockPublicAccessExclusion-${subnet.node.id}`,
-      {
-        internetGatewayExclusionMode: "allow-bidirectional",
-        subnetId: subnet.subnetId,
-      },
-    );
-    loadBalancer.node.addDependency(exclusion);
-  }
+  const exclusion = new CfnVPCBlockPublicAccessExclusion(
+    vpc,
+    "BlockPublicAccessExclusion",
+    {
+      internetGatewayExclusionMode: "allow-bidirectional",
+      vpcId: vpc.vpcId,
+    },
+  );
+  dependent.node.addDependency(exclusion);
 }
 
 function scaleOnCpu(service: ApplicationLoadBalancedFargateService): void {

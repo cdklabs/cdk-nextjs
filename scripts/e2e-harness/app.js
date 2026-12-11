@@ -269,24 +269,18 @@ function harnessVpc(scope) {
 }
 
 /**
- * Exempts the ALB's subnets from VPC Block Public Access, so the harness keeps
- * working in an account that turns it on. That assumes the account's BPA is
- * ingress-only: the exclusions themselves are bidirectional, but Global's NAT
- * subnets aren't excluded. Each exclusion is named after its subnet, and the
- * ALB waits for them.
+ * Exempts the VPC from VPC Block Public Access, which the CI account turns on,
+ * with one bidirectional exclusion: the account gets 50 per Region, and a
+ * sharded run creates a stack per shard. It's a child of the VPC, so its
+ * logical ID is stable, and the ALB waits for it.
  */
-function excludeFromVpcBlockPublicAccess(loadBalancer, subnets) {
-  for (const subnet of subnets) {
-    const exclusion = new CfnVPCBlockPublicAccessExclusion(
-      Stack.of(loadBalancer),
-      `VpcBlockPublicAccessExclusion-${subnet.node.id}`,
-      {
-        internetGatewayExclusionMode: "allow-bidirectional",
-        subnetId: subnet.subnetId,
-      },
-    );
-    loadBalancer.node.addDependency(exclusion);
-  }
+function excludeFromVpcBlockPublicAccess(vpc, dependent) {
+  const exclusion = new CfnVPCBlockPublicAccessExclusion(
+    vpc,
+    "BlockPublicAccessExclusion",
+    { internetGatewayExclusionMode: "allow-bidirectional", vpcId: vpc.vpcId },
+  );
+  dependent.node.addDependency(exclusion);
 }
 
 /**
@@ -371,10 +365,9 @@ class GlobalContainersHarnessStack extends Stack {
       },
     });
     acceptAnyAnswer(nextjs.nextjsContainers, fixtureBasePath(appDir));
-    // The internal ALB is in the private subnets.
     excludeFromVpcBlockPublicAccess(
+      nextjs.nextjsContainers.ecsCluster.vpc,
       nextjs.nextjsContainers.albFargateService.loadBalancer,
-      nextjs.nextjsContainers.ecsCluster.vpc.privateSubnets,
     );
     new CfnOutput(this, "HarnessUrl", {
       key: "HarnessUrl",
@@ -409,8 +402,8 @@ class RegionalContainersHarnessStack extends Stack {
     });
     acceptAnyAnswer(nextjs.nextjsContainers, fixtureBasePath(appDir));
     excludeFromVpcBlockPublicAccess(
+      nextjs.nextjsContainers.ecsCluster.vpc,
       nextjs.nextjsContainers.albFargateService.loadBalancer,
-      nextjs.nextjsContainers.ecsCluster.vpc.publicSubnets,
     );
     new CfnOutput(this, "HarnessUrl", {
       key: "HarnessUrl",

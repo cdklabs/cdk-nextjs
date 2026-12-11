@@ -52,16 +52,12 @@ class LoadTestRunnerStack extends Stack {
     // (there is no NAT gateway), which VPC Block Public Access blocks in either
     // mode. Egress-only exclusions apply in bidirectional mode alone, so the
     // exclusion is bidirectional; the security group still takes no inbound.
-    // Named after the subnet, so it keeps its logical ID when subnets are
-    // added or removed: a subnet takes one exclusion. The instances wait for
-    // them, so their load isn't dropped while the exclusions come up.
-    const exclusions = vpc.publicSubnets.map(
-      (subnet) =>
-        new CfnVPCBlockPublicAccessExclusion(this, `VpcBlockPublicAccessExclusion-${subnet.node.id}`, {
-          internetGatewayExclusionMode: "allow-bidirectional",
-          subnetId: subnet.subnetId,
-        }),
-    );
+    // One for the whole VPC, a child of it so its logical ID is stable. The
+    // instances wait for it, so their load isn't dropped while it comes up.
+    const exclusion = new CfnVPCBlockPublicAccessExclusion(vpc, "BlockPublicAccessExclusion", {
+      internetGatewayExclusionMode: "allow-bidirectional",
+      vpcId: vpc.vpcId,
+    });
     const securityGroup = new SecurityGroup(this, "SecurityGroup", {
       vpc,
       allowAllOutbound: true,
@@ -145,7 +141,7 @@ class LoadTestRunnerStack extends Stack {
         userData,
         userDataCausesReplacement: true,
       });
-      instance.node.addDependency(...exclusions);
+      instance.node.addDependency(exclusion);
       instanceIds.push(instance.instanceId);
     }
 
