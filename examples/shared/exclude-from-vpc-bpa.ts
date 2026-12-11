@@ -7,7 +7,7 @@ import { IConstruct } from "constructs";
  * CloudFront's VPC origin only come up once traffic can reach it. One
  * exclusion per VPC keeps the count down (an account gets 50 per Region) and
  * also covers the NAT gateways' subnets. It's a child of the VPC, so its
- * logical ID is stable and it lives in the VPC's stack.
+ * logical ID is stable.
  */
 export function excludeFromVpcBlockPublicAccess(
   vpc: IVpc,

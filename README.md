@@ -729,10 +729,10 @@ const exclusion = new CfnVPCBlockPublicAccessExclusion(
 albFargateService.loadBalancer.node.addDependency(exclusion);
 ```
 
-- **One exclusion covers the whole VPC**, NAT gateways included, in either mode. Everything in its public subnets is reachable through the internet gateway again, behind only its security groups. For a narrower exemption, give each of the ALB's subnets (and, in bidirectional mode, the NAT gateways' subnets) an exclusion of its own with `subnetId`, named after the subnet rather than its position in the list.
-- **Keep its logical ID stable.** CloudFormation creates a renamed exclusion before it deletes the old one, and a VPC or subnet takes only one, so a name that changes fails the deploy with `AlreadyExists`. Creating it as a child of the VPC, as above, gives it a stable ID in the VPC's own stack.
+- **One exclusion covers the whole VPC**, NAT gateways included, in either mode. Everything in its public subnets is reachable through the internet gateway again, behind only its security groups. For a narrower exemption, give each of the ALB's subnets (and, in bidirectional mode, the NAT gateways' subnets) an exclusion of its own with `subnetId`, named after the subnet rather than its position in the list: `subnet.node.id` for a VPC the stack defines, the literal subnet ID for an imported one.
+- **Keep its logical ID stable.** CloudFormation creates a renamed exclusion before it deletes the old one, and a VPC or subnet takes only one, so a name that changes fails the deploy with `AlreadyExists`. Creating it as a child of the VPC, as above, gives it a stable ID.
 - **Exclude a VPC once**, in the stack that defines it: the app's own stack when cdk-nextjs creates the VPC, as above. A second app in the same VPC, or subnets shared to your account through AWS RAM (only the owner account can exclude them), would fail the deploy. If you bring your own ALB (`alb`, or `overrides.albFargateServiceProps.loadBalancer`), create the exclusion where it and its VPC are defined, and make it depend on it; `albFargateService.loadBalancer` throws for an imported one. An AWS Organizations policy can also disallow exclusions.
-- **Each exclusion counts against a quota of 50 per account per Region**, which can't be raised, so prefer one per VPC to one per subnet.
+- **Each exclusion counts against the account's quota of 50 per Region**, which not every account can raise, so prefer one per VPC to one per subnet.
 
 [examples/global-containers](./examples/global-containers/), [examples/regional-containers](./examples/regional-containers/) and [examples/bring-your-own](./examples/bring-your-own/) all do this, through [examples/shared/exclude-from-vpc-bpa.ts](./examples/shared/exclude-from-vpc-bpa.ts).
 
