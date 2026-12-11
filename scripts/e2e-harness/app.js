@@ -272,15 +272,16 @@ function harnessVpc(scope) {
  * Exempts the VPC from VPC Block Public Access, which the CI account turns on,
  * with one bidirectional exclusion: the account gets 50 per Region, and a
  * sharded run creates a stack per shard. It's a child of the VPC, so its
- * logical ID is stable, and the ALB waits for it.
+ * logical ID is stable, and the ALB waits for it. A CommonJS copy of
+ * examples/shared/exclude-from-vpc-bpa.ts.
  */
-function excludeFromVpcBlockPublicAccess(vpc, dependent) {
+function excludeFromVpcBlockPublicAccess(vpc, loadBalancer) {
   const exclusion = new CfnVPCBlockPublicAccessExclusion(
     vpc,
     "BlockPublicAccessExclusion",
     { internetGatewayExclusionMode: "allow-bidirectional", vpcId: vpc.vpcId },
   );
-  dependent.node.addDependency(exclusion);
+  loadBalancer.node.addDependency(exclusion);
 }
 
 /**

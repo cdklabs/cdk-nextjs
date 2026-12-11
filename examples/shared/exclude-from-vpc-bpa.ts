@@ -3,7 +3,7 @@ import { IConstruct } from "constructs";
 
 /**
  * Exempts the whole VPC from VPC Block Public Access with one bidirectional
- * exclusion, and makes `dependent` (the ALB) wait for it, so the service and
+ * exclusion, and makes the ALB wait for it, so the service and
  * CloudFront's VPC origin only come up once traffic can reach it. One
  * exclusion per VPC keeps the count down (an account gets 50 per Region) and
  * also covers the NAT gateways' subnets. It's a child of the VPC, so its
@@ -11,8 +11,8 @@ import { IConstruct } from "constructs";
  */
 export function excludeFromVpcBlockPublicAccess(
   vpc: IVpc,
-  dependent: IConstruct,
-) {
+  loadBalancer: IConstruct,
+): void {
   const exclusion = new CfnVPCBlockPublicAccessExclusion(
     vpc,
     "BlockPublicAccessExclusion",
@@ -21,5 +21,5 @@ export function excludeFromVpcBlockPublicAccess(
       vpcId: vpc.vpcId,
     },
   );
-  dependent.node.addDependency(exclusion);
+  loadBalancer.node.addDependency(exclusion);
 }

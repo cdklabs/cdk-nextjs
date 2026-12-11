@@ -154,11 +154,12 @@ class LoadTestStack extends Stack {
 /**
  * One bidirectional VPC Block Public Access exclusion for the whole VPC (an
  * account gets 50 per Region), a child of the VPC so its logical ID is stable.
- * The ALB waits for it.
+ * The ALB waits for it. A copy of examples/shared/exclude-from-vpc-bpa.ts:
+ * load-tests is its own package, with its own aws-cdk-lib.
  */
 function excludeFromVpcBlockPublicAccess(
   vpc: IVpc,
-  dependent: IConstruct,
+  loadBalancer: IConstruct,
 ): void {
   const exclusion = new CfnVPCBlockPublicAccessExclusion(
     vpc,
@@ -168,7 +169,7 @@ function excludeFromVpcBlockPublicAccess(
       vpcId: vpc.vpcId,
     },
   );
-  dependent.node.addDependency(exclusion);
+  loadBalancer.node.addDependency(exclusion);
 }
 
 function scaleOnCpu(service: ApplicationLoadBalancedFargateService): void {
