@@ -560,6 +560,34 @@ describe("patch-fetch", () => {
       }
     });
 
+    test("sends an init as it was when fetch was called, though signed later", async () => {
+      const init: RequestInit = {
+        method: "POST",
+        body: new Blob(["first"]),
+        headers: { "x-step": "1" },
+      };
+
+      const sent = (global as any).window.fetch("https://example.com/a", init);
+      init.method = "PUT";
+      (init.headers as Record<string, string>)["x-step"] = "2";
+      await sent;
+
+      expect(capturedInit!.method).toBe("POST");
+      const headers = capturedInit!.headers as Headers;
+      expect(headers.get("x-step")).toBe("1");
+      expect(headers.get("x-amz-content-sha256")).toBe(sha256("first"));
+    });
+
+    test("leaves a DELETE with an empty Blob body unsigned, as bodiless", async () => {
+      await (global as any).window.fetch("https://example.com/api/1", {
+        method: "DELETE",
+        body: new Blob([]),
+      });
+
+      const headers = new Headers(capturedInit!.headers);
+      expect(headers.has("x-amz-content-sha256")).toBe(false);
+    });
+
     test("sends a large stringified body as the string it hashed", async () => {
       let text = "o".repeat(200 * 1024);
       const body = { toString: () => text };
@@ -585,7 +613,9 @@ describe("patch-fetch", () => {
         const init = { method: "POST", body: new Blob(["bytes"]) };
         await (global as any).window.fetch("https://example.com/api", init);
 
-        expect(capturedInit).toBe(init);
+        // The caller's init as it was, without the header.
+        expect(capturedInit).toEqual(init);
+        expect(capturedInit!.body).toBe(init.body);
       } finally {
         digest.mockRestore();
       }
@@ -1192,6 +1222,15 @@ describe("patch-fetch", () => {
       xhr.send(new Uint8Array(0));
 
       expect(xhr.calls).toEqual(["send"]);
+      expect(xhr.requestHeaders).toEqual([]);
+    });
+
+    test("leaves a DELETE with an empty Blob body unsigned, as bodiless", async () => {
+      const xhr = new (global as any).window.XMLHttpRequest();
+      xhr.open("DELETE", "https://example.com/api/1");
+      xhr.send(new Blob([]));
+      await xhr.sent;
+
       expect(xhr.requestHeaders).toEqual([]);
     });
 

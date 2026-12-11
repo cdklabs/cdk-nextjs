@@ -173,7 +173,8 @@ test.describe("request methods", () => {
     baseURL,
   }) => {
     // The patch leaves these alone: no body, so no `x-amz-content-sha256`,
-    // and nothing to wait for before the real `fetch`. CloudFront signs a
+    // and, sent with an `init` as here, nothing to wait for before the real
+    // `fetch` (only a Firefox `Request` is read first, to tell). CloudFront signs a
     // bodiless request itself, so they reach the handler. The raw-request
     // case below ("answers OPTIONS and DELETE") never loads the patch, so
     // only an in-page request covers its pass-through.

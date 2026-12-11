@@ -10,9 +10,9 @@
 //
 // A DELETE *with a body* is rejected whatever is sent here (measured: the
 // body's hash, the empty hash, `UNSIGNED-PAYLOAD` and no header all 403), so
-// it can't be fixed from the client. It is still signed where its body is in
-// hand, as that costs nothing, but in Firefox a DELETE `Request` is not read
-// to find out (see `signFetchOrThrow`).
+// it can't be fixed from the client. It is still signed like any other body,
+// read first where it has to be, except that in Firefox a DELETE `Request` is
+// not read to find out whether it has one (see `signFetchOrThrow`).
 //
 // Some requests can't be signed from here, and the README's Limitations list
 // them rather than this patch working around them: anything sent before this
@@ -368,25 +368,38 @@ function signFetchOrThrow(input, init) {
     return originalFetch(input, noCors ? withInit(init, changes) : init);
   }
 
-  if (bodyFromRequest) {
-    // Read from a clone, so the request's own body is still there to send.
-    const read = request.clone().arrayBuffer();
-    return abortable(read, signalOf(input, init)).then((buffer) =>
-      // No bytes: read only to tell (Firefox), or built with an empty body.
-      // Either way it is bodiless, as an `init.body` of "" is.
-      buffer.byteLength === 0 && !needsHash(method, true)
-        ? originalFetch(input, init)
-        : signAsync(input, init, changes, { bytes: new Uint8Array(buffer) }),
-    );
-  }
-  const bytes = bodiless ? EMPTY_HASH_BYTES : syncBytes(body);
+  const bytes = bodyFromRequest
+    ? undefined
+    : bodiless
+      ? EMPTY_HASH_BYTES
+      : syncBytes(body);
   // A body of no bytes (an empty buffer) is bodiless too.
   if (bytes?.length === 0 && !needsHash(method, true)) {
     return originalFetch(input, init);
   }
-  if (!bytes) return signAsync(input, init, changes, readBody(body));
-  if (bytes.length > SYNC_HASH_LIMIT) {
-    return signAsync(input, init, changes, deferredBody(body, bytes));
+  if (!bytes || bytes.length > SYNC_HASH_LIMIT) {
+    // Taken now, as the real `fetch` takes `init` when it is called: the
+    // caller may change it for another request before this one is signed.
+    const sent =
+      init === undefined
+        ? undefined
+        : withInit(
+            init,
+            init.headers === undefined
+              ? {}
+              : { headers: new Headers(init.headers) },
+          );
+    let read;
+    if (bodyFromRequest) {
+      // Read from a clone, so the request's own body is still there to send.
+      read = request
+        .clone()
+        .arrayBuffer()
+        .then((buffer) => ({ bytes: new Uint8Array(buffer) }));
+    } else {
+      read = bytes ? deferredBody(body, bytes) : readBody(body);
+    }
+    return signAsync(input, sent, changes, read, method);
   }
   // Hashed and sent in the caller's own task: see `sha256Sync`.
   headers.set(CONTENT_SHA256, sha256Sync(bytes));
@@ -395,7 +408,7 @@ function signFetchOrThrow(input, init) {
 
 // Sign and send once `read` has the body's bytes, and the `body` to send in
 // place of the original if it can't be sent as-is (see `readBody`).
-async function signAsync(input, init, changes, read) {
+async function signAsync(input, init, changes, read, method) {
   const signal = signalOf(input, init);
   const { bytes, body, contentType } = await abortable(
     Promise.resolve(read),
@@ -404,6 +417,12 @@ async function signAsync(input, init, changes, read) {
   // A body read here (a stream, a `FormData`) can't be sent again, so the
   // bytes read go in its place.
   const replaced = body !== undefined && body !== init?.body;
+  // No bytes, once read (an empty `Blob` or stream, or a `Request` read only
+  // to tell in Firefox, or built with an empty body): bodiless, as an
+  // `init.body` of "" is.
+  if (bytes.length === 0 && !needsHash(method, true)) {
+    return originalFetch(input, replaced ? withInit(init, { body }) : init);
+  }
   let hash;
   try {
     hash = await sha256Async(bytes);
@@ -427,8 +446,8 @@ if (!originalFetch[PATCHED]) {
 // is sent as the `keepalive` POST it is, with the header: the same method,
 // body, content type and credentials, and it still outlives the page. Only a
 // body that can be hashed in the caller's task qualifies, as the page may be
-// gone by the next one; a `Blob` or `FormData` beacon goes out unsigned, as
-// before. So does every beacon in a browser without `keepalive` fetches
+// gone by the next one; a `Blob` or `FormData` beacon goes to the real
+// `sendBeacon`, unsigned. So does every beacon in a browser without `keepalive` fetches
 // (Firefox before 133), where the fetch would be cancelled with the page.
 // Unlike the real `sendBeacon`, this can't tell when the browser's 64 KiB
 // keepalive quota is used up, so it reports `true` for a beacon the browser
@@ -504,6 +523,10 @@ if (typeof XHR === "function" && !XHR.prototype.send[PATCHED]) {
     if (requests.get(xhr) !== state || state.pending !== pending) return;
     state.pending = undefined;
     if (!signed) return realSend(xhr, state, pending.body);
+    // No bytes, once read (an empty `Blob`): bodiless.
+    if (signed.bytes.length === 0 && !needsHash(state.method, true)) {
+      return realSend(xhr, state, signed.body);
+    }
     // A content type the caller set can't be replaced, as XHR would append
     // ours to it. Theirs goes out, as it would unpatched, where a `FormData`
     // body under a caller-set `multipart/form-data` has no boundary the

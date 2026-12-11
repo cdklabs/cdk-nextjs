@@ -38,8 +38,8 @@ import { NextRequest, NextResponse } from 'next/server';
  *   the origin's, and the header names that made it through, which shows what
  *   the front door adds, strips or overwrites (`authorization` above all; it is
  *   reported as a hash so a real credential is never echoed back).
- * - `POST` / `PUT` / `PATCH` A request body. Behind CloudFront + a signed Function URL the
- *   body has to be hashed into the SigV4 signature; on API Gateway it arrives
+ * - `POST` / `PUT` / `PATCH` A request body. Behind CloudFront + a signed
+ *   Function URL the body has to be hashed into the SigV4 signature; on API Gateway it arrives
  *   base64-encoded; on a container it arrives as a plain stream. Three code paths
  *   for one thing.
  */
