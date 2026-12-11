@@ -270,11 +270,12 @@ function harnessVpc(scope) {
 
 /**
  * Exempts the ALB's subnets from VPC Block Public Access, so the harness keeps
- * working in an account that turns it on (ingress-only mode). Each exclusion is
- * named after its subnet, and the ALB waits for them.
+ * working in an account that turns it on. That assumes the account's BPA is
+ * ingress-only: the exclusions themselves are bidirectional, but Global's NAT
+ * subnets aren't excluded. Each exclusion is named after its subnet, and the
+ * ALB waits for them.
  */
-function excludeFromVpcBlockPublicAccess(nextjsContainers, subnets) {
-  const { loadBalancer } = nextjsContainers.albFargateService;
+function excludeFromVpcBlockPublicAccess(loadBalancer, subnets) {
   for (const subnet of subnets) {
     const exclusion = new CfnVPCBlockPublicAccessExclusion(
       Stack.of(loadBalancer),
@@ -372,7 +373,7 @@ class GlobalContainersHarnessStack extends Stack {
     acceptAnyAnswer(nextjs.nextjsContainers, fixtureBasePath(appDir));
     // The internal ALB is in the private subnets.
     excludeFromVpcBlockPublicAccess(
-      nextjs.nextjsContainers,
+      nextjs.nextjsContainers.albFargateService.loadBalancer,
       nextjs.nextjsContainers.ecsCluster.vpc.privateSubnets,
     );
     new CfnOutput(this, "HarnessUrl", {
@@ -408,7 +409,7 @@ class RegionalContainersHarnessStack extends Stack {
     });
     acceptAnyAnswer(nextjs.nextjsContainers, fixtureBasePath(appDir));
     excludeFromVpcBlockPublicAccess(
-      nextjs.nextjsContainers,
+      nextjs.nextjsContainers.albFargateService.loadBalancer,
       nextjs.nextjsContainers.ecsCluster.vpc.publicSubnets,
     );
     new CfnOutput(this, "HarnessUrl", {

@@ -48,9 +48,9 @@ export class GlobalContainersStack extends Stack {
     });
 
     // CloudFront keeps reaching the internal ALB, in the private subnets, when
-    // VPC Block Public Access is on. This assumes ingress-only mode: in
-    // bidirectional mode, the NAT gateway's public subnets also need an
-    // `allow-egress` exclusion.
+    // VPC Block Public Access is on. This assumes the account's BPA is
+    // ingress-only: if it's bidirectional, the NAT gateway's public subnets
+    // also need an `allow-egress` exclusion.
     excludeFromVpcBlockPublicAccess(
       nextjs.nextjsContainers.albFargateService.loadBalancer,
       nextjs.nextjsContainers.ecsCluster.vpc.privateSubnets,

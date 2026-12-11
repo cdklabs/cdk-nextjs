@@ -28,7 +28,7 @@ import {
   NextjsCache,
   NextjsRegionalFunctions,
 } from "cdk-nextjs";
-import { Construct } from "constructs";
+import { Construct, IConstruct } from "constructs";
 import { join } from "node:path";
 
 /**
@@ -98,7 +98,7 @@ class LoadTestStack extends Stack {
         // Access is on (ingress-only mode; bidirectional also needs the NAT
         // gateway's subnets excluded).
         excludeFromVpcBlockPublicAccess(
-          containers.nextjsContainers.albFargateService,
+          containers.nextjsContainers.albFargateService.loadBalancer,
           containers.nextjsContainers.ecsCluster.vpc.privateSubnets,
         );
         scaleOnCpu(containers.nextjsContainers.albFargateService);
@@ -112,7 +112,7 @@ class LoadTestStack extends Stack {
         });
         // The ALB keeps its traffic when VPC Block Public Access is on.
         excludeFromVpcBlockPublicAccess(
-          containers.nextjsContainers.albFargateService,
+          containers.nextjsContainers.albFargateService.loadBalancer,
           containers.nextjsContainers.ecsCluster.vpc.publicSubnets,
         );
         scaleOnCpu(containers.nextjsContainers.albFargateService);
@@ -158,19 +158,19 @@ class LoadTestStack extends Stack {
  * (a subnet takes one exclusion). The ALB waits for them.
  */
 function excludeFromVpcBlockPublicAccess(
-  service: ApplicationLoadBalancedFargateService,
+  loadBalancer: IConstruct,
   subnets: ISubnet[],
 ): void {
   for (const subnet of subnets) {
     const exclusion = new CfnVPCBlockPublicAccessExclusion(
-      Stack.of(service),
+      Stack.of(loadBalancer),
       `VpcBlockPublicAccessExclusion-${subnet.node.id}`,
       {
         internetGatewayExclusionMode: "allow-bidirectional",
         subnetId: subnet.subnetId,
       },
     );
-    service.loadBalancer.node.addDependency(exclusion);
+    loadBalancer.node.addDependency(exclusion);
   }
 }
 
