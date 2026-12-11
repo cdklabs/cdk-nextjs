@@ -242,12 +242,18 @@ function deferredBody(body, bytes) {
   return { bytes, body: String(body) };
 }
 
+// `input`, if it is a `Request`, from this realm or another (a same-origin
+// iframe's).
+function asRequest(input) {
+  return input instanceof Request || is(input, "Request") ? input : undefined;
+}
+
 // The signal a `fetch(input, init)` follows: `init`'s, where it sets one
 // (`null` included, which detaches it from the input's), else the
 // `Request`'s own.
 function signalOf(input, init) {
   if (init?.signal !== undefined) return init.signal;
-  return input instanceof Request ? input.signal : undefined;
+  return asRequest(input)?.signal;
 }
 
 // `promise`, unless `signal` aborts first: the real `fetch` rejects with the
@@ -311,8 +317,8 @@ function signedFetch(input, init) {
 function signFetch(input, init) {
   // A `Request` carries its own method, headers and body, which `init`
   // overrides only where it sets them: `fetch(new Request(url, { method:
-  // "POST", body }))` has no `init` at all, and went out unsigned.
-  const request = input instanceof Request ? input : undefined;
+  // "POST", body }))` has no `init` at all.
+  const request = asRequest(input);
   const method = String(init?.method ?? request?.method ?? "GET").toUpperCase();
   // A `null` body in `init` leaves a `Request`'s own in place.
   const body = init?.body;
@@ -341,13 +347,27 @@ function signFetch(input, init) {
     return originalFetch(input, init);
   }
   const headers = new Headers(init?.headers ?? request?.headers);
-  // The caller hashed the body itself: theirs is the one to send.
-  if (headers.has(CONTENT_SHA256)) return originalFetch(input, init);
   const changes = { headers };
+  if (request) {
+    // Any `init` given with a `Request` resets its referrer and referrer
+    // policy (Fetch's `Request` constructor), so carry its own over where
+    // `init` doesn't set them.
+    if (init?.referrer === undefined) changes.referrer = request.referrer;
+    if (init?.referrerPolicy === undefined) {
+      changes.referrerPolicy = request.referrerPolicy;
+    }
+  }
   // A `no-cors` request drops every header that isn't CORS-safelisted, ours
   // included, without an error. A same-origin request gains nothing from
-  // `no-cors`, so send it as `cors`, which for this origin needs no preflight.
-  if ((init?.mode ?? request?.mode) === "no-cors") changes.mode = "cors";
+  // `no-cors`, so send it as `cors`, which for this origin needs no preflight
+  // (though a redirect to another origin then needs that origin's CORS).
+  const noCors = (init?.mode ?? request?.mode) === "no-cors";
+  if (noCors) changes.mode = "cors";
+  // The caller hashed the body itself: theirs is the one to send, though not
+  // as `no-cors`, which would drop it.
+  if (headers.has(CONTENT_SHA256)) {
+    return originalFetch(input, noCors ? withInit(init, changes) : init);
+  }
 
   if (bodyFromRequest) {
     // Read from a clone, so the request's own body is still there to send.
@@ -361,6 +381,10 @@ function signFetch(input, init) {
     );
   }
   const bytes = bodiless ? EMPTY_HASH_BYTES : syncBytes(body);
+  // A body of no bytes (an empty buffer) is bodiless too.
+  if (bytes?.length === 0 && !needsHash(method, true)) {
+    return originalFetch(input, init);
+  }
   if (!bytes) return signAsync(input, init, changes, readBody(body));
   if (bytes.length > SYNC_HASH_LIMIT) {
     return signAsync(input, init, changes, deferredBody(body, bytes));
@@ -378,17 +402,20 @@ async function signAsync(input, init, changes, read) {
     Promise.resolve(read),
     signal,
   );
+  // A body read here (a stream, a `FormData`) can't be sent again, so the
+  // bytes read go in its place.
+  const replaced = body !== undefined && body !== init?.body;
   let hash;
   try {
     hash = await sha256Async(bytes);
   } catch {
-    // No digest: send it as it is, to fail as it would unpatched.
-    return originalFetch(input, init);
+    // No digest: send it unsigned, to fail as it would unpatched.
+    if (!replaced) return originalFetch(input, init);
   }
   if (signal?.aborted) return abortable(Promise.resolve(), signal);
   if (contentType) changes.headers.set("content-type", contentType);
-  changes.headers.set(CONTENT_SHA256, hash);
-  if (body !== undefined) changes.body = body;
+  if (hash) changes.headers.set(CONTENT_SHA256, hash);
+  if (replaced) changes.body = body;
   return originalFetch(input, withInit(init, changes));
 }
 
@@ -410,15 +437,15 @@ if (!originalFetch[PATCHED]) {
 const nav = globalThis.navigator;
 if (typeof nav?.sendBeacon === "function" && !nav.sendBeacon[PATCHED]) {
   const originalSendBeacon = nav.sendBeacon;
-  const keepalive = "keepalive" in Request.prototype;
+  const supportsKeepalive = "keepalive" in Request.prototype;
   const signedSendBeacon = function sendBeacon(url, data) {
-    const bytes = data == null ? EMPTY_HASH_BYTES : syncBytes(data);
-    if (
-      !keepalive ||
-      !bytes ||
-      bytes.length > SYNC_HASH_LIMIT ||
-      !isSameOrigin(url)
-    ) {
+    const bytes =
+      supportsKeepalive && isSameOrigin(url)
+        ? data == null
+          ? EMPTY_HASH_BYTES
+          : syncBytes(data)
+        : undefined;
+    if (!bytes || bytes.length > SYNC_HASH_LIMIT) {
       return originalSendBeacon.call(nav, url, data);
     }
     originalFetch(url, {
@@ -449,7 +476,9 @@ if (typeof XHR === "function" && !XHR.prototype.send[PATCHED]) {
   // `headers`, the lower-cased names the caller set (XHR appends a second
   // value to a header rather than replacing it, so setting one the caller
   // already has would send `<theirs>, <ours>`); `pending`, a send waiting on
-  // its body to be hashed; and `sent`, once the real `send` has run.
+  // its body to be hashed; and `sent`, once the real `send` has run. While a
+  // send is pending, `send` and `setRequestHeader` throw as they would after
+  // a real send; the `withCredentials` setter does not, and still applies.
   const requests = new WeakMap();
 
   const alreadySent = () =>
@@ -558,6 +587,10 @@ if (typeof XHR === "function" && !XHR.prototype.send[PATCHED]) {
     const bytes = bodiless
       ? EMPTY_HASH_BYTES
       : syncBytes(is(body, "ReadableStream") ? String(body) : body);
+    // A body of no bytes (an empty buffer) is bodiless too.
+    if (bytes?.length === 0 && !needsHash(state.method, true)) {
+      return realSend(this, state, body);
+    }
     if (bytes && (bytes.length <= SYNC_HASH_LIMIT || !state.async)) {
       this.setRequestHeader(CONTENT_SHA256, sha256Sync(bytes));
       return realSend(this, state, body);

@@ -733,7 +733,8 @@ export class NextjsBuild extends Construct {
    * a browser has no way to add that header on its own, so an unpatched app
    * answers every server action, form submission and route handler sent a body
    * with `403 InvalidSignatureException` before the request reaches Next.js. The
-   * patch installs `fetch`/`XMLHttpRequest` wrappers that compute the hash.
+   * patch installs `fetch`/`XMLHttpRequest`/`navigator.sendBeacon` wrappers that
+   * compute the hash.
    *
    * @see https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-lambda.html
    */

@@ -479,6 +479,87 @@ describe("patch-fetch", () => {
       expect(headers.get("x-amz-content-sha256")).toBe(sha256(hashed));
     });
 
+    test("keeps a signed Request's own referrer and referrer policy", async () => {
+      const request = new Request("https://example.com/api", {
+        method: "PATCH",
+        body: "b",
+        referrer: "",
+        referrerPolicy: "no-referrer",
+      });
+
+      await (global as any).window.fetch(request);
+
+      expect(capturedInit).toMatchObject({
+        referrer: "",
+        referrerPolicy: "no-referrer",
+      });
+      const headers = capturedInit!.headers as Headers;
+      expect(headers.get("x-amz-content-sha256")).toBe(sha256("b"));
+    });
+
+    test("signs a Request from another realm", async () => {
+      // A same-origin iframe's `Request` fails `instanceof Request` here.
+      const foreignInit = { method: "POST", body: "iframe" };
+      const foreign = {
+        [Symbol.toStringTag]: "Request",
+        url: "https://example.com/api",
+        method: "POST",
+        headers: new Headers(),
+        body: {},
+        mode: "cors",
+        referrer: "about:client",
+        referrerPolicy: "",
+        clone: () => new Request("https://example.com/api", foreignInit),
+      };
+
+      await (global as any).window.fetch(foreign);
+
+      expect(originalFetch.mock.calls[0][0]).toBe(foreign);
+      const headers = capturedInit!.headers as Headers;
+      expect(headers.get("x-amz-content-sha256")).toBe(sha256("iframe"));
+    });
+
+    test("sends a caller-hashed no-cors fetch as cors, so its hash survives", async () => {
+      await (global as any).window.fetch("https://example.com/api", {
+        method: "POST",
+        mode: "no-cors",
+        headers: { "x-amz-content-sha256": sha256("x") },
+        body: "x",
+      });
+
+      expect(capturedInit!.mode).toBe("cors");
+      const headers = capturedInit!.headers as Headers;
+      expect(headers.get("x-amz-content-sha256")).toBe(sha256("x"));
+    });
+
+    test("leaves a DELETE with an empty buffer body untouched, as bodiless", async () => {
+      const init = { method: "DELETE", body: new Uint8Array(0) };
+
+      await (global as any).window.fetch("https://example.com/api/1", init);
+
+      expect(capturedInit).toBe(init);
+    });
+
+    test("sends the bytes read from a stream unsigned when the digest fails", async () => {
+      const digest = jest
+        .spyOn(crypto.subtle, "digest")
+        .mockRejectedValue(new Error("no digest"));
+      try {
+        await (global as any).window.fetch("https://example.com/api", {
+          method: "POST",
+          body: new Blob(["streamed"]).stream(),
+          duplex: "half",
+        });
+
+        const sent = capturedInit!.body as Uint8Array;
+        expect(Buffer.from(sent).toString()).toBe("streamed");
+        const headers = capturedInit!.headers as Headers;
+        expect(headers.has("x-amz-content-sha256")).toBe(false);
+      } finally {
+        digest.mockRestore();
+      }
+    });
+
     test("sends a large stringified body as the string it hashed", async () => {
       let text = "o".repeat(200 * 1024);
       const body = { toString: () => text };
