@@ -347,7 +347,7 @@ export class NextjsContainers extends Construct {
         `excludeFromVpcBlockPublicAccess needs the Application Load Balancer's subnets at synth time. ${remedy}`,
       );
     }
-    const { vpc } = this.ecsCluster;
+    const { vpc } = this.albFargateService.cluster;
     const vpcSubnets = [
       ...vpc.publicSubnets,
       ...vpc.privateSubnets,

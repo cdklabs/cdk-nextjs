@@ -18,6 +18,7 @@ import {
 } from "aws-cdk-lib/aws-cloudfront";
 import { HttpOrigin } from "aws-cdk-lib/aws-cloudfront-origins";
 import { IVpc, Subnet, Vpc } from "aws-cdk-lib/aws-ec2";
+import { Cluster } from "aws-cdk-lib/aws-ecs";
 import { ApplicationLoadBalancer } from "aws-cdk-lib/aws-elasticloadbalancingv2";
 import { Role, ServicePrincipal } from "aws-cdk-lib/aws-iam";
 import {
@@ -1662,6 +1663,27 @@ describe.each([
       expect(exclusionIds.length).toBeGreaterThan(0);
       expect(loadBalancer.DependsOn).toEqual(
         expect.arrayContaining(exclusionIds),
+      );
+    });
+
+    it("excludes the subnets of a cluster brought through overrides", () => {
+      const stack = envStack();
+      const vpc = new Vpc(stack, "OwnVpc", { maxAzs: 2 });
+      const cluster = new Cluster(stack, "OwnCluster", { vpc });
+      new RootConstruct(stack, "App", {
+        buildDirectory: buildDir,
+        healthCheckPath: "/api/health",
+        excludeFromVpcBlockPublicAccess: true,
+        overrides: {
+          nextjsContainers: { albFargateServiceProps: { cluster } },
+        },
+      });
+      const template = Template.fromStack(stack);
+      const [loadBalancer] = Object.values(
+        template.findResources("AWS::ElasticLoadBalancingV2::LoadBalancer"),
+      );
+      expect(exclusions(template).map((e) => e.SubnetId)).toEqual(
+        loadBalancer.Properties.Subnets,
       );
     });
 
