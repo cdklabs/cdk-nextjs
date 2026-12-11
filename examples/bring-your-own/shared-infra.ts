@@ -1,6 +1,5 @@
 import { Stack, StackProps } from "aws-cdk-lib";
 import {
-  CfnVPCBlockPublicAccessExclusion,
   GatewayVpcEndpointAwsService,
   SubnetType,
   Vpc,
@@ -13,6 +12,7 @@ import {
 } from "aws-cdk-lib/aws-elasticloadbalancingv2";
 import { StringParameter } from "aws-cdk-lib/aws-ssm";
 import { Construct } from "constructs";
+import { excludeFromVpcBlockPublicAccess } from "../shared/exclude-from-vpc-bpa";
 
 /**
  * SSM parameter name prefix used by both stacks.
@@ -67,21 +67,8 @@ export class SharedInfraStack extends Stack {
       internetFacing: true,
     });
     // Exclude the ALB's (public) subnets to keep its traffic when VPC Block
-    // Public Access is on. Each is named after its subnet, so it keeps its
-    // logical ID when subnets are added or removed: a subnet takes one
-    // exclusion. The ALB waits for them, so it only comes up once traffic can
-    // reach it.
-    vpc.publicSubnets.forEach((subnet) => {
-      const exclusion = new CfnVPCBlockPublicAccessExclusion(
-        this,
-        `AlbVpcBlockPublicAccessExclusion-${subnet.node.id}`,
-        {
-          internetGatewayExclusionMode: "allow-bidirectional",
-          subnetId: subnet.subnetId,
-        },
-      );
-      alb.node.addDependency(exclusion);
-    });
+    // Public Access is on.
+    excludeFromVpcBlockPublicAccess(alb, vpc.publicSubnets);
 
     const listener = alb.addListener("HttpListener", {
       port: 80,

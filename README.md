@@ -716,11 +716,12 @@ import { CfnVPCBlockPublicAccessExclusion } from "aws-cdk-lib/aws-ec2";
 
 const nextjs = new NextjsRegionalContainers(this, "Nextjs", {/* ... */});
 const { ecsCluster, albFargateService } = nextjs.nextjsContainers;
-// NextjsGlobalContainers: its internal ALB is in vpc.privateSubnets.
+// The subnets the ALB is in. With the VPC cdk-nextjs creates, that's
+// publicSubnets for Regional and privateSubnets for Global (internal ALB).
 for (const subnet of ecsCluster.vpc.publicSubnets) {
   const exclusion = new CfnVPCBlockPublicAccessExclusion(
     this,
-    `VpcBpaExclusion-${subnet.node.id}`,
+    `VpcBlockPublicAccessExclusion-${subnet.node.id}`,
     {
       internetGatewayExclusionMode: "allow-bidirectional",
       subnetId: subnet.subnetId,
@@ -732,12 +733,13 @@ for (const subnet of ecsCluster.vpc.publicSubnets) {
 }
 ```
 
-- **Name each exclusion after its subnet**, not its position in the list. A subnet takes only one exclusion, and CloudFormation creates a renamed exclusion before it deletes the old one, so a name that changes fails the deploy with `AlreadyExists`.
+- **Name each exclusion after its subnet**, not its position in the list. A subnet takes only one exclusion, and CloudFormation creates a renamed exclusion before it deletes the old one, so a name that changes fails the deploy with `AlreadyExists`. `subnet.node.id` is stable for a VPC the stack defines. An imported or looked-up VPC numbers its subnets by position, so name those after the literal subnet ID instead.
+- **Use the ALB's own subnets.** A VPC of your own may put an internal ALB in isolated subnets (`vpc.isolatedSubnets`), or `vpcSubnets` may narrow it to some. If you bring your own ALB (`alb`, or `overrides.albFargateServiceProps.loadBalancer`), `albFargateService.loadBalancer` throws: create the exclusions where that ALB is defined, and make it depend on them.
 - **An exclusion covers the whole subnet.** Everything in it is reachable through the internet gateway again, behind only its security group.
-- **Bidirectional mode** also blocks traffic out through the NAT gateways. Regional's NAT gateways sit in the same public subnets as its ALB, so the exclusions above already cover them. For Global, also give the NAT gateway's public subnets an `allow-egress` exclusion, or the tasks lose outbound internet access.
+- **Bidirectional mode** also blocks traffic out through the NAT gateways. In the VPC cdk-nextjs creates, Regional's NAT gateways sit in the same public subnets as its ALB, so the exclusions above already cover them. For Global, or a VPC whose NAT gateways are in other subnets, also give the NAT gateways' subnets an `allow-egress` exclusion, or the tasks lose outbound internet access.
 - **Exclude a subnet once**, where its VPC is defined. A second app in the same VPC, or subnets shared to your account through AWS RAM (only the owner account can exclude them), would fail the deploy. An AWS Organizations policy can also disallow exclusions. Each exclusion counts against the account's quota of 50 per Region.
 
-[examples/global-containers](./examples/global-containers/), [examples/regional-containers](./examples/regional-containers/) and [examples/bring-your-own](./examples/bring-your-own/) all do this.
+[examples/global-containers](./examples/global-containers/), [examples/regional-containers](./examples/regional-containers/) and [examples/bring-your-own](./examples/bring-your-own/) all do this, through [examples/shared/exclude-from-vpc-bpa.ts](./examples/shared/exclude-from-vpc-bpa.ts).
 
 ## Preview Environments (Per-Branch Deployments)
 

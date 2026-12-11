@@ -52,8 +52,7 @@ export class GlobalContainersStack extends Stack {
     // bidirectional mode, the NAT gateway's public subnets also need an
     // `allow-egress` exclusion.
     excludeFromVpcBlockPublicAccess(
-      this,
-      nextjs.nextjsContainers.albFargateService,
+      nextjs.nextjsContainers.albFargateService.loadBalancer,
       nextjs.nextjsContainers.ecsCluster.vpc.privateSubnets,
     );
     nextjs.nextjsContainers.ecsCluster.vpc.addFlowLog("s3FlowLogs", {

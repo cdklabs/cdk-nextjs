@@ -47,8 +47,7 @@ export class RegionalContainersStack extends Stack {
     // on. Its public subnets also hold the NAT gateways, so the tasks keep
     // outbound access in bidirectional mode too.
     excludeFromVpcBlockPublicAccess(
-      this,
-      nextjs.nextjsContainers.albFargateService,
+      nextjs.nextjsContainers.albFargateService.loadBalancer,
       nextjs.nextjsContainers.ecsCluster.vpc.publicSubnets,
     );
     nextjs.nextjsContainers.ecsCluster.vpc.addFlowLog("s3FlowLogs", {

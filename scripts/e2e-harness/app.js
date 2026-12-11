@@ -9,7 +9,10 @@
  * @see scripts/e2e-harness/README.md
  */
 const { App, CfnOutput, Duration, Stack } = require("aws-cdk-lib");
-const { CfnVPCBlockPublicAccessExclusion, Vpc } = require("aws-cdk-lib/aws-ec2");
+const {
+  CfnVPCBlockPublicAccessExclusion,
+  Vpc,
+} = require("aws-cdk-lib/aws-ec2");
 const {
   NextjsGlobalContainers,
   NextjsGlobalFunctions,
@@ -276,7 +279,10 @@ function excludeFromVpcBlockPublicAccess(nextjsContainers, subnets) {
     const exclusion = new CfnVPCBlockPublicAccessExclusion(
       Stack.of(loadBalancer),
       `VpcBlockPublicAccessExclusion-${subnet.node.id}`,
-      { internetGatewayExclusionMode: "allow-bidirectional", subnetId: subnet.subnetId },
+      {
+        internetGatewayExclusionMode: "allow-bidirectional",
+        subnetId: subnet.subnetId,
+      },
     );
     loadBalancer.node.addDependency(exclusion);
   }
