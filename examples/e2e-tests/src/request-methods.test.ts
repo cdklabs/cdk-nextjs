@@ -115,7 +115,7 @@ test.describe("request methods", () => {
     baseURL,
   }) => {
     // On `NextjsGlobalFunctions` a PATCH body reaches the app only if the
-    // page's fetch patch signs it (#372). The DELETE handler ignores its body
+    // page's fetch patch signs it. The DELETE handler ignores its body
     // and answers 204, so its status is the assertion: a rejected request
     // never reaches it.
     //

@@ -12,7 +12,7 @@
 // body's hash, the empty hash, `UNSIGNED-PAYLOAD` and no header all 403), so
 // it can't be fixed from the client. It is still signed where its body is in
 // hand, as that costs nothing, but in Firefox a DELETE `Request` is not read
-// to find out (see `signFetch`).
+// to find out (see `signFetchOrThrow`).
 //
 // Some requests can't be signed from here, and the README's Limitations list
 // them rather than this patch working around them: anything sent before this
@@ -145,9 +145,9 @@ const EMPTY_HASH_BYTES = new Uint8Array(0);
 
 // Set on the wrappers below, so that a second copy of this file sharing the
 // global scope leaves them alone. `patchFetchInClientJs` prepends it to every
-// entrypoint chunk, and a page can load more than one. Wrapped twice, the outer
-// wrapper re-encodes a `FormData` body as a `Uint8Array` and the inner one then
-// hashed *that* as JSON, overwriting the right header with a wrong one: a 403.
+// entrypoint chunk, and a page can load more than one. Wrapped twice, a
+// request would be read and encoded twice, and its `FormData` body hashed as
+// the outer wrapper's encoding.
 // The top-level declarations need no IIFE of their own to coexist: esbuild
 // bundles this file into one (see `.projenrc.ts`), and that is what ships.
 const PATCHED = Symbol.for("cdk-nextjs:patch-fetch");
@@ -156,7 +156,7 @@ const PATCHED = Symbol.for("cdk-nextjs:patch-fetch");
 // header. The one rule for `fetch`, `XMLHttpRequest` and `sendBeacon`:
 //
 // - Any method but GET and HEAD (which can't carry a body) when there is a
-//   body. A PATCH or DELETE with a body was a 403 too.
+//   body.
 // - With no body (or an empty string), only POST and PUT, with the empty hash:
 //   AWS documents those two as needing the header. Other bodiless requests
 //   are left exactly as they were, since CloudFront signs them itself.
@@ -308,13 +308,13 @@ const originalFetch = globalThis.fetch;
 function signedFetch(input, init) {
   // Like the real `fetch`, report every failure through the returned promise.
   try {
-    return signFetch(input, init);
+    return signFetchOrThrow(input, init);
   } catch (error) {
     return Promise.reject(error);
   }
 }
 
-function signFetch(input, init) {
+function signFetchOrThrow(input, init) {
   // A `Request` carries its own method, headers and body, which `init`
   // overrides only where it sets them: `fetch(new Request(url, { method:
   // "POST", body }))` has no `init` at all.
