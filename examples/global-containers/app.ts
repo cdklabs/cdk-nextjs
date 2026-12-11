@@ -17,6 +17,7 @@ import {
 } from "../shared/suppress-nags";
 import { Bucket, ObjectOwnership } from "aws-cdk-lib/aws-s3";
 import { FlowLogDestination } from "aws-cdk-lib/aws-ec2";
+import { excludeFromVpcBlockPublicAccess } from "../shared/exclude-from-vpc-bpa";
 import { getStackName } from "../shared/get-stack-name";
 import { join } from "node:path";
 
@@ -29,10 +30,6 @@ export class GlobalContainersStack extends Stack {
     const nextjs = new NextjsGlobalContainers(this, "Nextjs", {
       healthCheckPath: "/api/health",
       buildDirectory: join(import.meta.dirname, "..", "app-playground"),
-      // CloudFront keeps reaching the ALB when VPC Block Public Access is on.
-      // Bidirectional mode also needs the NAT gateway's subnets excluded (see
-      // the prop's docs).
-      excludeFromVpcBlockPublicAccess: true,
       overrides: {
         nextjsContainers: {
           taskImageOptions: {
@@ -50,6 +47,15 @@ export class GlobalContainersStack extends Stack {
       },
     });
 
+    // CloudFront keeps reaching the internal ALB, in the private subnets, when
+    // VPC Block Public Access is on. This assumes ingress-only mode: in
+    // bidirectional mode, the NAT gateway's public subnets also need an
+    // `allow-egress` exclusion.
+    excludeFromVpcBlockPublicAccess(
+      this,
+      nextjs.nextjsContainers.albFargateService,
+      nextjs.nextjsContainers.ecsCluster.vpc.privateSubnets,
+    );
     nextjs.nextjsContainers.ecsCluster.vpc.addFlowLog("s3FlowLogs", {
       destination: FlowLogDestination.toS3(logsBucket, "vpc-addtl-flow-logs"),
     });

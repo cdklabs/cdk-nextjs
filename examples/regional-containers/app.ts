@@ -20,6 +20,7 @@ import {
   ListenerAction,
   ListenerCondition,
 } from "aws-cdk-lib/aws-elasticloadbalancingv2";
+import { excludeFromVpcBlockPublicAccess } from "../shared/exclude-from-vpc-bpa";
 import { getStackName } from "../shared/get-stack-name";
 import { join } from "node:path";
 
@@ -32,8 +33,6 @@ export class RegionalContainersStack extends Stack {
     const nextjs = new NextjsRegionalContainers(this, "Nextjs", {
       healthCheckPath: "/api/health",
       buildDirectory: join(import.meta.dirname, "..", "app-playground"),
-      // The ALB keeps its traffic when VPC Block Public Access is on.
-      excludeFromVpcBlockPublicAccess: true,
       overrides: {
         nextjsContainers: {
           taskImageOptions: {
@@ -44,6 +43,14 @@ export class RegionalContainersStack extends Stack {
         },
       },
     });
+    // The internet-facing ALB keeps its traffic when VPC Block Public Access is
+    // on. Its public subnets also hold the NAT gateways, so the tasks keep
+    // outbound access in bidirectional mode too.
+    excludeFromVpcBlockPublicAccess(
+      this,
+      nextjs.nextjsContainers.albFargateService,
+      nextjs.nextjsContainers.ecsCluster.vpc.publicSubnets,
+    );
     nextjs.nextjsContainers.ecsCluster.vpc.addFlowLog("s3FlowLogs", {
       destination: FlowLogDestination.toS3(logsBucket, "vpc-addtl-flow-logs"),
     });

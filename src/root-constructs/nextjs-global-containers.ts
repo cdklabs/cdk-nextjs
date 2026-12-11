@@ -62,35 +62,6 @@ export interface NextjsGlobalContainersProps extends NextjsBaseProps {
    */
   readonly ecsCluster?: ICluster;
   /**
-   * Exempt the Application Load Balancer's subnets from [VPC Block Public
-   * Access](https://docs.aws.amazon.com/vpc/latest/userguide/security-vpc-bpa.html)
-   * (VPC BPA), with a bidirectional exclusion for each. VPC BPA drops the
-   * connections CloudFront makes to the ALB through its VPC origin, so turn
-   * this on when it's on, or about to be, in the Region you deploy to.
-   *
-   * An exclusion covers the whole subnet. The internal ALB's subnets are, by
-   * default, the private ones the tasks run in, so those are excluded too;
-   * they have no route to the internet gateway, so that opens nothing to the
-   * internet. In a VPC you bring with only public subnets, the ALB is in
-   * those, and everything else in them is reachable again, behind only its
-   * security group. The NAT gateway's public subnets are not excluded: in
-   * bidirectional mode, give them an `allow-egress`
-   * `CfnVPCBlockPublicAccessExclusion` yourself, or the tasks lose outbound
-   * internet access.
-   *
-   * A subnet takes one exclusion, and only the account that owns it can make
-   * one. If another stack already excludes these subnets (say, a second app in
-   * the same VPC), or they're shared to this account through AWS RAM, the
-   * deploy fails: leave this unset and exclude them once, where the VPC is
-   * defined, or from the owner account. It fails too where an AWS
-   * Organizations declarative policy disallows exclusions. Each exclusion counts against the
-   * account's quota of 50 per Region, one per Availability Zone the ALB is
-   * in. Not supported with an ALB you bring (`alb`): exclude its subnets
-   * yourself.
-   * @default false
-   */
-  readonly excludeFromVpcBlockPublicAccess?: boolean;
-  /**
    * Path to API Route Handler that returns HTTP 200 to ensure compute health.
    * Used by the ALB target group and the ECS container health check, both of
    * which have to be able to tell a running task from a wedged one.
@@ -223,8 +194,6 @@ export class NextjsGlobalContainers extends NextjsBaseConstruct {
       alb: this.props.alb,
       buildDirectory: this.props.buildDirectory,
       ecsCluster: this.props.ecsCluster,
-      excludeFromVpcBlockPublicAccess:
-        this.props.excludeFromVpcBlockPublicAccess,
       healthCheckPath: this.resolvedHealthCheckPath(this.props.healthCheckPath),
       relativeEntrypointPath: this.nextjsBuild.relativePathToEntrypoint,
       relativeProjectDir: this.nextjsBuild.relativeProjectDir,

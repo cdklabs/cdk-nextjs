@@ -7,14 +7,6 @@ import type { NextjsType } from '../';
  */
 export interface OptionalNextjsContainersProps {
   /**
-   * Exempt the Application Load Balancer's subnets from VPC Block Public Access with a bidirectional exclusion for each, which the ALB waits for.
-   * `NextjsGlobalContainersProps` and `NextjsRegionalContainersProps` cover
-   * what each pattern still leaves to you.
-   * @default false
-   * @stability stable
-   */
-  readonly excludeFromVpcBlockPublicAccess?: boolean;
-  /**
    * Bring your own ECS cluster.
    * When provided, cdk-nextjs will skip creating
    * a new cluster and VPC gateway endpoints. The cluster is passed directly

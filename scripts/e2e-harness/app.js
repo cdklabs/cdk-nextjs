@@ -9,7 +9,7 @@
  * @see scripts/e2e-harness/README.md
  */
 const { App, CfnOutput, Duration, Stack } = require("aws-cdk-lib");
-const { Vpc } = require("aws-cdk-lib/aws-ec2");
+const { CfnVPCBlockPublicAccessExclusion, Vpc } = require("aws-cdk-lib/aws-ec2");
 const {
   NextjsGlobalContainers,
   NextjsGlobalFunctions,
@@ -266,6 +266,23 @@ function harnessVpc(scope) {
 }
 
 /**
+ * Exempts the ALB's subnets from VPC Block Public Access, so the harness keeps
+ * working in an account that turns it on (ingress-only mode). Each exclusion is
+ * named after its subnet, and the ALB waits for them.
+ */
+function excludeFromVpcBlockPublicAccess(nextjsContainers, subnets) {
+  const { loadBalancer } = nextjsContainers.albFargateService;
+  for (const subnet of subnets) {
+    const exclusion = new CfnVPCBlockPublicAccessExclusion(
+      Stack.of(loadBalancer),
+      `VpcBlockPublicAccessExclusion-${subnet.node.id}`,
+      { internetGatewayExclusionMode: "allow-bidirectional", subnetId: subnet.subnetId },
+    );
+    loadBalancer.node.addDependency(exclusion);
+  }
+}
+
+/**
  * Loosens both container health checks to "the server answered" (see
  * HEALTH_CHECK_PATH), keeping the construct's timings.
  */
@@ -339,7 +356,6 @@ class GlobalContainersHarnessStack extends Stack {
     super(scope, id, props);
     const nextjs = new NextjsGlobalContainers(this, "Nextjs", {
       ...COMMON_PROPS,
-      excludeFromVpcBlockPublicAccess: true,
       healthCheckPath: HEALTH_CHECK_PATH,
       vpc: harnessVpc(this),
       overrides: {
@@ -348,6 +364,11 @@ class GlobalContainersHarnessStack extends Stack {
       },
     });
     acceptAnyAnswer(nextjs.nextjsContainers, fixtureBasePath(appDir));
+    // The internal ALB is in the private subnets.
+    excludeFromVpcBlockPublicAccess(
+      nextjs.nextjsContainers,
+      nextjs.nextjsContainers.ecsCluster.vpc.privateSubnets,
+    );
     new CfnOutput(this, "HarnessUrl", {
       key: "HarnessUrl",
       // The bare origin, for the reasons given in `HarnessStack`.
@@ -372,7 +393,6 @@ class RegionalContainersHarnessStack extends Stack {
     super(scope, id, props);
     const nextjs = new NextjsRegionalContainers(this, "Nextjs", {
       ...COMMON_PROPS,
-      excludeFromVpcBlockPublicAccess: true,
       healthCheckPath: HEALTH_CHECK_PATH,
       vpc: harnessVpc(this),
       overrides: {
@@ -381,6 +401,10 @@ class RegionalContainersHarnessStack extends Stack {
       },
     });
     acceptAnyAnswer(nextjs.nextjsContainers, fixtureBasePath(appDir));
+    excludeFromVpcBlockPublicAccess(
+      nextjs.nextjsContainers,
+      nextjs.nextjsContainers.ecsCluster.vpc.publicSubnets,
+    );
     new CfnOutput(this, "HarnessUrl", {
       key: "HarnessUrl",
       // The ALB's bare origin - not `nextjs.url`, which appends the fixture's

@@ -4520,7 +4520,6 @@ const nextjsContainersProps: NextjsContainersProps = { ... }
 | <code><a href="#cdk-nextjs.NextjsContainersProps.property.relativeProjectDir">relativeProjectDir</a></code> | <code>string</code> | From the deployment root to the Next.js project dir, POSIX, `""` at the repo root. |
 | <code><a href="#cdk-nextjs.NextjsContainersProps.property.alb">alb</a></code> | <code>aws-cdk-lib.aws_elasticloadbalancingv2.IApplicationLoadBalancer</code> | Bring your own Application Load Balancer. |
 | <code><a href="#cdk-nextjs.NextjsContainersProps.property.ecsCluster">ecsCluster</a></code> | <code>aws-cdk-lib.aws_ecs.ICluster</code> | Bring your own ECS cluster. |
-| <code><a href="#cdk-nextjs.NextjsContainersProps.property.excludeFromVpcBlockPublicAccess">excludeFromVpcBlockPublicAccess</a></code> | <code>boolean</code> | Exempt the Application Load Balancer's subnets from VPC Block Public Access with a bidirectional exclusion for each, which the ALB waits for. |
 | <code><a href="#cdk-nextjs.NextjsContainersProps.property.overrides">overrides</a></code> | <code><a href="#cdk-nextjs.NextjsContainersOverrides">NextjsContainersOverrides</a></code> | *No description.* |
 
 ---
@@ -4686,22 +4685,6 @@ Bring your own ECS cluster.
 When provided, cdk-nextjs will skip creating
 a new cluster and VPC gateway endpoints. The cluster is passed directly
 to `ApplicationLoadBalancedFargateService`.
-
----
-
-##### `excludeFromVpcBlockPublicAccess`<sup>Optional</sup> <a name="excludeFromVpcBlockPublicAccess" id="cdk-nextjs.NextjsContainersProps.property.excludeFromVpcBlockPublicAccess"></a>
-
-```typescript
-public readonly excludeFromVpcBlockPublicAccess: boolean;
-```
-
-- *Type:* boolean
-- *Default:* false
-
-Exempt the Application Load Balancer's subnets from VPC Block Public Access with a bidirectional exclusion for each, which the ALB waits for.
-
-`NextjsGlobalContainersProps` and `NextjsRegionalContainersProps` cover
-what each pattern still leaves to you.
 
 ---
 
@@ -6120,7 +6103,6 @@ const nextjsGlobalContainersProps: NextjsGlobalContainersProps = { ... }
 | <code><a href="#cdk-nextjs.NextjsGlobalContainersProps.property.distribution">distribution</a></code> | <code>aws-cdk-lib.aws_cloudfront.Distribution</code> | Bring your own distribution. |
 | <code><a href="#cdk-nextjs.NextjsGlobalContainersProps.property.dynamicBehaviors">dynamicBehaviors</a></code> | <code><a href="#cdk-nextjs.NextjsDynamicBehavior">NextjsDynamicBehavior</a>[]</code> | Behaviors of your own that send a path to the Next.js server like the default behavior, with some of its options changed: a shorter cache for `detail/*`, say. Patterns are relative to the app, prefixed with the `basePath` if there is one. |
 | <code><a href="#cdk-nextjs.NextjsGlobalContainersProps.property.ecsCluster">ecsCluster</a></code> | <code>aws-cdk-lib.aws_ecs.ICluster</code> | Bring your own ECS cluster. |
-| <code><a href="#cdk-nextjs.NextjsGlobalContainersProps.property.excludeFromVpcBlockPublicAccess">excludeFromVpcBlockPublicAccess</a></code> | <code>boolean</code> | Exempt the Application Load Balancer's subnets from [VPC Block Public Access](https://docs.aws.amazon.com/vpc/latest/userguide/security-vpc-bpa.html) (VPC BPA), with a bidirectional exclusion for each. VPC BPA drops the connections CloudFront makes to the ALB through its VPC origin, so turn this on when it's on, or about to be, in the Region you deploy to. |
 | <code><a href="#cdk-nextjs.NextjsGlobalContainersProps.property.invalidateCdnOnRevalidate">invalidateCdnOnRevalidate</a></code> | <code>boolean</code> | Whether on-demand revalidation (`revalidateTag`, `revalidatePath` and the Pages Router's `res.revalidate()`) creates CloudFront invalidations for the pages it touches. |
 | <code><a href="#cdk-nextjs.NextjsGlobalContainersProps.property.overrides">overrides</a></code> | <code><a href="#cdk-nextjs.NextjsGlobalContainersOverrides">NextjsGlobalContainersOverrides</a></code> | Override props of any construct. |
 | <code><a href="#cdk-nextjs.NextjsGlobalContainersProps.property.viewerRequestFunctionCode">viewerRequestFunctionCode</a></code> | <code>aws-cdk-lib.aws_cloudfront.FunctionCode</code> | CloudFront Function code run first on every viewer request, static assets included — HTTP Basic auth on a pre-launch site, say. |
@@ -6396,39 +6378,6 @@ Bring your own ECS cluster.
 
 When provided, cdk-nextjs will skip creating
 a new cluster and VPC gateway endpoints.
-
----
-
-##### `excludeFromVpcBlockPublicAccess`<sup>Optional</sup> <a name="excludeFromVpcBlockPublicAccess" id="cdk-nextjs.NextjsGlobalContainersProps.property.excludeFromVpcBlockPublicAccess"></a>
-
-```typescript
-public readonly excludeFromVpcBlockPublicAccess: boolean;
-```
-
-- *Type:* boolean
-- *Default:* false
-
-Exempt the Application Load Balancer's subnets from [VPC Block Public Access](https://docs.aws.amazon.com/vpc/latest/userguide/security-vpc-bpa.html) (VPC BPA), with a bidirectional exclusion for each. VPC BPA drops the connections CloudFront makes to the ALB through its VPC origin, so turn this on when it's on, or about to be, in the Region you deploy to.
-
-An exclusion covers the whole subnet. The internal ALB's subnets are, by
-default, the private ones the tasks run in, so those are excluded too;
-they have no route to the internet gateway, so that opens nothing to the
-internet. In a VPC you bring with only public subnets, the ALB is in
-those, and everything else in them is reachable again, behind only its
-security group. The NAT gateway's public subnets are not excluded: in
-bidirectional mode, give them an `allow-egress`
-`CfnVPCBlockPublicAccessExclusion` yourself, or the tasks lose outbound
-internet access.
-
-A subnet takes one exclusion, and only the account that owns it can make
-one. If another stack already excludes these subnets (say, a second app in
-the same VPC), or they're shared to this account through AWS RAM, the
-deploy fails: leave this unset and exclude them once, where the VPC is
-defined, or from the owner account. It fails too where an AWS
-Organizations declarative policy disallows exclusions. Each exclusion counts against the
-account's quota of 50 per Region, one per Availability Zone the ALB is
-in. Not supported with an ALB you bring (`alb`): exclude its subnets
-yourself.
 
 ---
 
@@ -7841,7 +7790,6 @@ const nextjsRegionalContainersProps: NextjsRegionalContainersProps = { ... }
 | <code><a href="#cdk-nextjs.NextjsRegionalContainersProps.property.healthCheckPath">healthCheckPath</a></code> | <code>string</code> | Path to API Route Handler that returns HTTP 200 to ensure compute health. |
 | <code><a href="#cdk-nextjs.NextjsRegionalContainersProps.property.alb">alb</a></code> | <code>aws-cdk-lib.aws_elasticloadbalancingv2.IApplicationLoadBalancer</code> | Bring your own Application Load Balancer. |
 | <code><a href="#cdk-nextjs.NextjsRegionalContainersProps.property.ecsCluster">ecsCluster</a></code> | <code>aws-cdk-lib.aws_ecs.ICluster</code> | Bring your own ECS cluster. |
-| <code><a href="#cdk-nextjs.NextjsRegionalContainersProps.property.excludeFromVpcBlockPublicAccess">excludeFromVpcBlockPublicAccess</a></code> | <code>boolean</code> | Exempt the Application Load Balancer's subnets from [VPC Block Public Access](https://docs.aws.amazon.com/vpc/latest/userguide/security-vpc-bpa.html) (VPC BPA), with a bidirectional exclusion for each. VPC BPA blocks internet traffic to the internet-facing ALB, so turn this on when it's on, or about to be, in the Region you deploy to. |
 | <code><a href="#cdk-nextjs.NextjsRegionalContainersProps.property.overrides">overrides</a></code> | <code><a href="#cdk-nextjs.NextjsRegionalContainersOverrides">NextjsRegionalContainersOverrides</a></code> | Override props of any construct. |
 
 ---
@@ -8084,37 +8032,6 @@ Bring your own ECS cluster.
 
 When provided, cdk-nextjs will skip creating
 a new cluster and VPC gateway endpoints.
-
----
-
-##### `excludeFromVpcBlockPublicAccess`<sup>Optional</sup> <a name="excludeFromVpcBlockPublicAccess" id="cdk-nextjs.NextjsRegionalContainersProps.property.excludeFromVpcBlockPublicAccess"></a>
-
-```typescript
-public readonly excludeFromVpcBlockPublicAccess: boolean;
-```
-
-- *Type:* boolean
-- *Default:* false
-
-Exempt the Application Load Balancer's subnets from [VPC Block Public Access](https://docs.aws.amazon.com/vpc/latest/userguide/security-vpc-bpa.html) (VPC BPA), with a bidirectional exclusion for each. VPC BPA blocks internet traffic to the internet-facing ALB, so turn this on when it's on, or about to be, in the Region you deploy to.
-
-An exclusion covers the whole subnet: everything in the ALB's public
-subnets, not just the ALB, is reachable through the internet gateway
-again, behind only its security group. Mind that with a VPC you bring
-(`vpc` or `ecsCluster`) that keeps other resources there, such as a
-bastion. In the VPC cdk-nextjs creates, the NAT gateways sit in these same
-public subnets, so the tasks keep outbound access in bidirectional mode
-too; if yours sit elsewhere, exclude their subnets yourself.
-
-A subnet takes one exclusion, and only the account that owns it can make
-one. If another stack already excludes these subnets (say, a second app in
-the same VPC), or they're shared to this account through AWS RAM, the
-deploy fails: leave this unset and exclude them once, where the VPC is
-defined, or from the owner account. It fails too where an AWS
-Organizations declarative policy disallows exclusions. Each exclusion counts against the
-account's quota of 50 per Region, one per Availability Zone the ALB is
-in. Not supported with an ALB you bring (`alb`): exclude its subnets
-yourself.
 
 ---
 
@@ -12607,7 +12524,6 @@ const optionalNextjsContainersProps: OptionalNextjsContainersProps = { ... }
 | <code><a href="#cdk-nextjs.OptionalNextjsContainersProps.property.buildId">buildId</a></code> | <code>string</code> | Build ID for cache key prefixing. |
 | <code><a href="#cdk-nextjs.OptionalNextjsContainersProps.property.cacheBucket">cacheBucket</a></code> | <code>aws-cdk-lib.aws_s3.IBucket</code> | S3 bucket for cache storage. |
 | <code><a href="#cdk-nextjs.OptionalNextjsContainersProps.property.ecsCluster">ecsCluster</a></code> | <code>aws-cdk-lib.aws_ecs.ICluster</code> | Bring your own ECS cluster. |
-| <code><a href="#cdk-nextjs.OptionalNextjsContainersProps.property.excludeFromVpcBlockPublicAccess">excludeFromVpcBlockPublicAccess</a></code> | <code>boolean</code> | Exempt the Application Load Balancer's subnets from VPC Block Public Access with a bidirectional exclusion for each, which the ALB waits for. |
 | <code><a href="#cdk-nextjs.OptionalNextjsContainersProps.property.healthCheckPath">healthCheckPath</a></code> | <code>string</code> | Path to an API Route Handler that returns HTTP 200, used by the ALB target group and the ECS container health check. |
 | <code><a href="#cdk-nextjs.OptionalNextjsContainersProps.property.nextjsType">nextjsType</a></code> | <code><a href="#cdk-nextjs.NextjsType">NextjsType</a></code> | *No description.* |
 | <code><a href="#cdk-nextjs.OptionalNextjsContainersProps.property.relativeEntrypointPath">relativeEntrypointPath</a></code> | <code>string</code> | *No description.* |
@@ -12684,22 +12600,6 @@ Bring your own ECS cluster.
 When provided, cdk-nextjs will skip creating
 a new cluster and VPC gateway endpoints. The cluster is passed directly
 to `ApplicationLoadBalancedFargateService`.
-
----
-
-##### `excludeFromVpcBlockPublicAccess`<sup>Optional</sup> <a name="excludeFromVpcBlockPublicAccess" id="cdk-nextjs.OptionalNextjsContainersProps.property.excludeFromVpcBlockPublicAccess"></a>
-
-```typescript
-public readonly excludeFromVpcBlockPublicAccess: boolean;
-```
-
-- *Type:* boolean
-- *Default:* false
-
-Exempt the Application Load Balancer's subnets from VPC Block Public Access with a bidirectional exclusion for each, which the ALB waits for.
-
-`NextjsGlobalContainersProps` and `NextjsRegionalContainersProps` cover
-what each pattern still leaves to you.
 
 ---
 

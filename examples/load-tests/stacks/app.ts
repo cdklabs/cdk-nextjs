@@ -7,6 +7,7 @@ import {
   ResponseType,
   RestApi,
 } from "aws-cdk-lib/aws-apigateway";
+import { CfnVPCBlockPublicAccessExclusion, ISubnet } from "aws-cdk-lib/aws-ec2";
 import { ApplicationLoadBalancedFargateService } from "aws-cdk-lib/aws-ecs-patterns";
 import {
   ListenerAction,
@@ -92,11 +93,14 @@ class LoadTestStack extends Stack {
         const containers = new NextjsGlobalContainers(this, "Nextjs", {
           buildDirectory,
           healthCheckPath,
-          // CloudFront keeps reaching the ALB when VPC Block Public Access is
-          // on. Bidirectional mode also needs the NAT gateway's subnets
-          // excluded (see the prop's docs).
-          excludeFromVpcBlockPublicAccess: true,
         });
+        // CloudFront keeps reaching the internal ALB when VPC Block Public
+        // Access is on (ingress-only mode; bidirectional also needs the NAT
+        // gateway's subnets excluded).
+        excludeFromVpcBlockPublicAccess(
+          containers.nextjsContainers.albFargateService,
+          containers.nextjsContainers.ecsCluster.vpc.privateSubnets,
+        );
         scaleOnCpu(containers.nextjsContainers.albFargateService);
         nextjs = containers;
         break;
@@ -105,9 +109,12 @@ class LoadTestStack extends Stack {
         const containers = new NextjsRegionalContainers(this, "Nextjs", {
           buildDirectory,
           healthCheckPath,
-          // The ALB keeps its traffic when VPC Block Public Access is on.
-          excludeFromVpcBlockPublicAccess: true,
         });
+        // The ALB keeps its traffic when VPC Block Public Access is on.
+        excludeFromVpcBlockPublicAccess(
+          containers.nextjsContainers.albFargateService,
+          containers.nextjsContainers.ecsCluster.vpc.publicSubnets,
+        );
         scaleOnCpu(containers.nextjsContainers.albFargateService);
         requireCookie(containers.nextjsContainers.albFargateService);
         nextjs = containers;
@@ -142,6 +149,28 @@ class LoadTestStack extends Stack {
       value: nextjs.nextjsCache.revalidationTable.tableName,
       key: "RevalidationTableName",
     });
+  }
+}
+
+/**
+ * One bidirectional VPC Block Public Access exclusion per ALB subnet, named
+ * after its subnet so its logical ID survives subnets being added or removed
+ * (a subnet takes one exclusion). The ALB waits for them.
+ */
+function excludeFromVpcBlockPublicAccess(
+  service: ApplicationLoadBalancedFargateService,
+  subnets: ISubnet[],
+): void {
+  for (const subnet of subnets) {
+    const exclusion = new CfnVPCBlockPublicAccessExclusion(
+      Stack.of(service),
+      `VpcBlockPublicAccessExclusion-${subnet.node.id}`,
+      {
+        internetGatewayExclusionMode: "allow-bidirectional",
+        subnetId: subnet.subnetId,
+      },
+    );
+    service.loadBalancer.node.addDependency(exclusion);
   }
 }
 

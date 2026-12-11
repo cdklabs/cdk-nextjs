@@ -1,12 +1,7 @@
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join as joinPath } from "node:path";
-import { CfnOutput, CfnResource, Duration, Stack, Token } from "aws-cdk-lib";
-import {
-  CfnVPCBlockPublicAccessExclusion,
-  GatewayVpcEndpointAwsService,
-  ISubnet,
-  Subnet,
-} from "aws-cdk-lib/aws-ec2";
+import { CfnOutput, CfnResource, Duration, Stack } from "aws-cdk-lib";
+import { GatewayVpcEndpointAwsService } from "aws-cdk-lib/aws-ec2";
 import { DockerImageAsset } from "aws-cdk-lib/aws-ecr-assets";
 import {
   AwsLogDriverMode,
@@ -24,7 +19,6 @@ import {
 } from "aws-cdk-lib/aws-ecs-patterns";
 import {
   ApplicationProtocolVersion,
-  CfnLoadBalancer,
   IApplicationLoadBalancer,
 } from "aws-cdk-lib/aws-elasticloadbalancingv2";
 import { Architecture } from "aws-cdk-lib/aws-lambda";
@@ -72,14 +66,6 @@ export interface NextjsContainersProps extends NextjsComputeBaseProps {
    */
   readonly ecsCluster?: ICluster;
   /**
-   * Exempt the Application Load Balancer's subnets from VPC Block Public
-   * Access with a bidirectional exclusion for each, which the ALB waits for.
-   * `NextjsGlobalContainersProps` and `NextjsRegionalContainersProps` cover
-   * what each pattern still leaves to you.
-   * @default false
-   */
-  readonly excludeFromVpcBlockPublicAccess?: boolean;
-  /**
    * Path to an API Route Handler that returns HTTP 200, used by the ALB target
    * group and the ECS container health check. Both hit the app directly, so this
    * is the path including the app's `basePath` — the root constructs prefix their
@@ -124,9 +110,6 @@ export class NextjsContainers extends Construct {
       }
     }
     this.albFargateService = this.createAlbFargateSevice();
-    if (props.excludeFromVpcBlockPublicAccess) {
-      this.excludeAlbSubnetsFromVpcBlockPublicAccess();
-    }
     this.configureHealthCheck();
     this.url = this.getUrl();
   }
@@ -317,71 +300,6 @@ export class NextjsContainers extends Construct {
     return albFargateService;
   }
   /**
-   * One bidirectional VPC Block Public Access exclusion per subnet of the ALB,
-   * read off the synthesized load balancer so subnets picked through overrides
-   * are the ones excluded. For Global, the internal ALB's subnets are by
-   * default the private ones the tasks run in, so those are excluded too;
-   * they have no route to the internet gateway (in a VPC with only public
-   * subnets, the ALB and its exclusions are in those). Each exclusion is named after
-   * its subnet, so it keeps its logical ID when the ALB's subnets change: a
-   * subnet takes one exclusion, and an exclusion whose logical ID changed
-   * would be created before its old copy is deleted. The ALB depends on the
-   * exclusions, so the service and CloudFront's VPC origin, which wait for the
-   * ALB, only come up once traffic can reach it.
-   */
-  private excludeAlbSubnetsFromVpcBlockPublicAccess(): void {
-    const remedy =
-      "Exclude its subnets yourself with CfnVPCBlockPublicAccessExclusion, and leave the prop unset.";
-    if (
-      this.props.alb ||
-      this.props.overrides?.albFargateServiceProps?.loadBalancer
-    ) {
-      throw new Error(
-        `excludeFromVpcBlockPublicAccess can't find the subnets of an Application Load Balancer you bring. ${remedy}`,
-      );
-    }
-    const { loadBalancer } = this.albFargateService;
-    const { subnets } = loadBalancer.node.defaultChild as CfnLoadBalancer;
-    if (!subnets || Token.isUnresolved(subnets)) {
-      throw new Error(
-        `excludeFromVpcBlockPublicAccess needs the Application Load Balancer's subnets at synth time. ${remedy}`,
-      );
-    }
-    const { vpc } = this.albFargateService.cluster;
-    const vpcSubnets = [
-      ...vpc.publicSubnets,
-      ...vpc.privateSubnets,
-      ...vpc.isolatedSubnets,
-    ];
-    const keys = new Set<string>();
-    for (const subnetId of subnets) {
-      const subnet = vpcSubnets.find((s) => s.subnetId === subnetId);
-      if (!subnet) {
-        throw new Error(
-          `excludeFromVpcBlockPublicAccess can't find the Application Load Balancer's subnet ${subnetId} in its VPC. ${remedy}`,
-        );
-      }
-      const key = exclusionKey(subnet);
-      if (key === undefined) {
-        throw new Error(
-          `excludeFromVpcBlockPublicAccess needs the Availability Zone or ID of the imported subnet ${subnet.node.path} at synth time. ${remedy}`,
-        );
-      }
-      if (keys.has(key)) {
-        throw new Error(
-          `excludeFromVpcBlockPublicAccess names more than one of the Application Load Balancer's subnets ${key}, so it can't tell their exclusions apart. ${remedy}`,
-        );
-      }
-      keys.add(key);
-      const exclusion = new CfnVPCBlockPublicAccessExclusion(
-        this,
-        `VpcBlockPublicAccessExclusion-${key}`,
-        { internetGatewayExclusionMode: "allow-bidirectional", subnetId },
-      );
-      loadBalancer.node.addDependency(exclusion);
-    }
-  }
-  /**
    * Configure health checks for containers at ALB and ECS level. This ensures
    * unhealthy containers are removed. Both of these health checks can be
    * overwritten by user by accessing `albFargateService` property, so no need
@@ -494,38 +412,4 @@ export class NextjsContainers extends Construct {
       }
     }
   }
-}
-
-/**
- * What names a subnet for as long as it exists, whether or not the stack has
- * an `env`, or the stack moves. A subnet this app defines goes by its path
- * within its stack, which names its own CloudFormation resource. An imported or looked-up subnet's
- * construct ID is only its position in the list, so it goes by its ID, which
- * never changes, else its Availability Zone (an ALB has one subnet per zone);
- * with neither known at synth time, there's nothing stable to name it by.
- */
-function exclusionKey(subnet: ISubnet): string | undefined {
-  if (Subnet.isVpcSubnet(subnet)) {
-    // Its path within its stack, as its own logical ID is made from, so moving
-    // the stack into a Stage or renaming its construct leaves it as it is.
-    const { scopes } = subnet.node;
-    const stack = Stack.of(subnet);
-    return scopes
-      .slice(scopes.indexOf(stack) + 1)
-      .map((scope) => scope.node.id)
-      .join("-");
-  }
-  if (!Token.isUnresolved(subnet.subnetId)) {
-    return subnet.subnetId;
-  }
-  let availabilityZone: string | undefined;
-  try {
-    availabilityZone = subnet.availabilityZone;
-  } catch {
-    // An imported subnet given no zone throws on reading it.
-  }
-  if (availabilityZone && !Token.isUnresolved(availabilityZone)) {
-    return availabilityZone;
-  }
-  return undefined;
 }

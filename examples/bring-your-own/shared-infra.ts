@@ -66,8 +66,7 @@ export class SharedInfraStack extends Stack {
       vpc,
       internetFacing: true,
     });
-    // A brought ALB is outside cdk-nextjs's `excludeFromVpcBlockPublicAccess`,
-    // so exclude its (public) subnets here to keep its traffic when VPC Block
+    // Exclude the ALB's (public) subnets to keep its traffic when VPC Block
     // Public Access is on. Each is named after its subnet, so it keeps its
     // logical ID when subnets are added or removed: a subnet takes one
     // exclusion. The ALB waits for them, so it only comes up once traffic can
