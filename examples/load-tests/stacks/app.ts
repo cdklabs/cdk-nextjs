@@ -29,6 +29,7 @@ import {
 } from "cdk-nextjs";
 import { Construct } from "constructs";
 import { join } from "node:path";
+import { excludeFromVpcBlockPublicAccess } from "../../shared/exclude-from-vpc-bpa";
 
 /**
  * The stacks the load tests run against: each root construct, deploying
@@ -93,6 +94,12 @@ class LoadTestStack extends Stack {
           buildDirectory,
           healthCheckPath,
         });
+        // CloudFront keeps reaching the internal ALB, and the tasks their NAT
+        // gateway, when VPC Block Public Access is on.
+        excludeFromVpcBlockPublicAccess(
+          containers.nextjsContainers.ecsCluster.vpc,
+          containers.nextjsContainers.albFargateService.loadBalancer,
+        );
         scaleOnCpu(containers.nextjsContainers.albFargateService);
         nextjs = containers;
         break;
@@ -102,6 +109,12 @@ class LoadTestStack extends Stack {
           buildDirectory,
           healthCheckPath,
         });
+        // The ALB keeps its traffic, and the tasks their NAT gateways, when VPC
+        // Block Public Access is on.
+        excludeFromVpcBlockPublicAccess(
+          containers.nextjsContainers.ecsCluster.vpc,
+          containers.nextjsContainers.albFargateService.loadBalancer,
+        );
         scaleOnCpu(containers.nextjsContainers.albFargateService);
         requireCookie(containers.nextjsContainers.albFargateService);
         nextjs = containers;

@@ -9,7 +9,10 @@
  * @see scripts/e2e-harness/README.md
  */
 const { App, CfnOutput, Duration, Stack } = require("aws-cdk-lib");
-const { Vpc } = require("aws-cdk-lib/aws-ec2");
+const {
+  CfnVPCBlockPublicAccessExclusion,
+  Vpc,
+} = require("aws-cdk-lib/aws-ec2");
 const {
   NextjsGlobalContainers,
   NextjsGlobalFunctions,
@@ -266,6 +269,22 @@ function harnessVpc(scope) {
 }
 
 /**
+ * Exempts the VPC from VPC Block Public Access, which the CI account turns on,
+ * with one bidirectional exclusion: the account gets 50 per Region, and a
+ * sharded run creates a stack per shard. It's a child of the VPC, so its
+ * logical ID is stable, and the ALB waits for it. A CommonJS copy of
+ * examples/shared/exclude-from-vpc-bpa.ts.
+ */
+function excludeFromVpcBlockPublicAccess(vpc, loadBalancer) {
+  const exclusion = new CfnVPCBlockPublicAccessExclusion(
+    vpc,
+    "BlockPublicAccessExclusion",
+    { internetGatewayExclusionMode: "allow-bidirectional", vpcId: vpc.vpcId },
+  );
+  loadBalancer.node.addDependency(exclusion);
+}
+
+/**
  * Loosens both container health checks to "the server answered" (see
  * HEALTH_CHECK_PATH), keeping the construct's timings.
  */
@@ -347,6 +366,10 @@ class GlobalContainersHarnessStack extends Stack {
       },
     });
     acceptAnyAnswer(nextjs.nextjsContainers, fixtureBasePath(appDir));
+    excludeFromVpcBlockPublicAccess(
+      nextjs.nextjsContainers.ecsCluster.vpc,
+      nextjs.nextjsContainers.albFargateService.loadBalancer,
+    );
     new CfnOutput(this, "HarnessUrl", {
       key: "HarnessUrl",
       // The bare origin, for the reasons given in `HarnessStack`.
@@ -379,6 +402,10 @@ class RegionalContainersHarnessStack extends Stack {
       },
     });
     acceptAnyAnswer(nextjs.nextjsContainers, fixtureBasePath(appDir));
+    excludeFromVpcBlockPublicAccess(
+      nextjs.nextjsContainers.ecsCluster.vpc,
+      nextjs.nextjsContainers.albFargateService.loadBalancer,
+    );
     new CfnOutput(this, "HarnessUrl", {
       key: "HarnessUrl",
       // The ALB's bare origin - not `nextjs.url`, which appends the fixture's

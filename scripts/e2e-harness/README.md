@@ -428,6 +428,11 @@ VPC. What the harness does differently:
   like `NextjsGlobalFunctions`.
 - **One NAT gateway per stack**, not the default of one per AZ. Every shard has a
   VPC of its own, and NAT gateways hold Elastic IPs out of a per-region quota.
+- **One VPC Block Public Access exclusion per stack**, for the whole VPC, since
+  the CI account turns VPC BPA on. Exclusions come out of a quota of 50 per
+  Region that the CI account can't raise, and a Global Containers run starts
+  its 15 shard stacks at once. Per subnet, each would take 3 (2 private, and
+  the NAT gateway's public one), 45 in all, before any PR's e2e stacks.
 - **`NEXT_E2E_TEST_TIMEOUT` is 480000 in the workflow**, not 240000. An image
   build, a push and an ECS rollout are added to every file's deploy, all inside
   `beforeAll`. `NextjsGlobalContainers` gets 900000, like `NextjsGlobalFunctions`,

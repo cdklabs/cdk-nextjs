@@ -20,6 +20,7 @@ import {
   ListenerAction,
   ListenerCondition,
 } from "aws-cdk-lib/aws-elasticloadbalancingv2";
+import { excludeFromVpcBlockPublicAccess } from "../shared/exclude-from-vpc-bpa";
 import { getStackName } from "../shared/get-stack-name";
 import { join } from "node:path";
 
@@ -42,6 +43,12 @@ export class RegionalContainersStack extends Stack {
         },
       },
     });
+    // The internet-facing ALB keeps its traffic, and the tasks their NAT
+    // gateways, when VPC Block Public Access is on.
+    excludeFromVpcBlockPublicAccess(
+      nextjs.nextjsContainers.ecsCluster.vpc,
+      nextjs.nextjsContainers.albFargateService.loadBalancer,
+    );
     nextjs.nextjsContainers.ecsCluster.vpc.addFlowLog("s3FlowLogs", {
       destination: FlowLogDestination.toS3(logsBucket, "vpc-addtl-flow-logs"),
     });
