@@ -3,8 +3,8 @@ import { IConstruct } from "constructs";
 
 /**
  * Exempts the whole VPC from VPC Block Public Access with one bidirectional
- * exclusion, and makes the ALB wait for it, so the service and
- * CloudFront's VPC origin only come up once traffic can reach it. One
+ * exclusion, and makes the ALB wait for it, so the service (and, for Global,
+ * CloudFront's VPC origin) only come up once traffic can reach it. One
  * exclusion per VPC keeps the count down (an account gets 50 per Region) and
  * also covers the NAT gateways' subnets. It's a child of the VPC, so its
  * logical ID is stable.

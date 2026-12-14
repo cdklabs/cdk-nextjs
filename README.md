@@ -718,7 +718,8 @@ const nextjs = new NextjsRegionalContainers(this, "Nextjs", {/* ... */});
 const { ecsCluster, albFargateService } = nextjs.nextjsContainers;
 // The subnets the ALB is in. With the VPC cdk-nextjs creates, that's
 // publicSubnets for Regional and privateSubnets for Global (internal ALB);
-// Global in bidirectional mode also needs its NAT subnets excluded (below).
+// Global also needs its NAT subnets excluded if BPA blocks both directions
+// (below).
 for (const subnet of ecsCluster.vpc.publicSubnets) {
   const exclusion = new CfnVPCBlockPublicAccessExclusion(
     subnet,
@@ -728,8 +729,8 @@ for (const subnet of ecsCluster.vpc.publicSubnets) {
       subnetId: subnet.subnetId,
     },
   );
-  // The ALB and the service (and, for Global, CloudFront's VPC origin) only
-  // come up once traffic can reach it.
+  // The ALB waits for its subnets' exclusions, so it, the service and (for
+  // Global) CloudFront's VPC origin only come up once traffic can reach them.
   albFargateService.loadBalancer.node.addDependency(exclusion);
 }
 ```
@@ -737,7 +738,7 @@ for (const subnet of ecsCluster.vpc.publicSubnets) {
 - **Create each exclusion as a child of its subnet**, as above, not under a name built from its position in the list. A subnet takes only one exclusion, and CloudFormation creates a renamed exclusion before it deletes the old one, so a logical ID that changes fails the deploy with `AlreadyExists`. A child of the subnet keeps its ID, and stays unique with more than one VPC in the stack. An imported or looked-up VPC numbers its subnets by position, so create those in your stack under a name built from the literal subnet ID instead.
 - **Use the ALB's own subnets.** A VPC of your own may put an internal ALB in isolated subnets (`vpc.isolatedSubnets`), or `vpcSubnets` may narrow it to some. If you bring your own ALB (`alb`, or `overrides.albFargateServiceProps.loadBalancer`), create the exclusions where it and its VPC are defined, and make it depend on them; `albFargateService.loadBalancer` throws for an imported one.
 - **An `allow-bidirectional` exclusion of a public subnet** makes everything in it reachable through the internet gateway again, behind only its security groups. An `allow-egress` one reopens outbound traffic only.
-- **Bidirectional mode** also blocks traffic out through the NAT gateways. In the VPC cdk-nextjs creates, Regional's NAT gateways sit in the same public subnets as its ALB, so the exclusions above already cover them. For Global, or a VPC whose NAT gateways are in other subnets, also give the NAT gateways' subnets an `allow-egress` exclusion, or the tasks lose outbound internet access.
+- **If BPA blocks both directions** (its bidirectional mode), it also blocks traffic out through the NAT gateways. In the VPC cdk-nextjs creates, Regional's NAT gateways sit in the same public subnets as its ALB, so the exclusions above already cover them. For Global, or a VPC whose NAT gateways are in other subnets, also give the NAT gateways' subnets an `allow-egress` exclusion, and make the service (`albFargateService.service`) wait for them, or the tasks lose outbound internet access.
 - **Exclude a subnet once**, in the stack that defines its VPC: the app's own stack when cdk-nextjs creates the VPC, as above. A second app in the same VPC, or subnets shared to your account through AWS RAM (only the owner account can exclude them), would fail the deploy. An AWS Organizations policy can also disallow exclusions. Each exclusion counts against the account's quota of 50 per Region.
 - **To exempt the whole VPC** instead, NAT gateways included, give it one exclusion with `vpcId: vpc.vpcId`, created as a child of the VPC (`new CfnVPCBlockPublicAccessExclusion(vpc, "BlockPublicAccessExclusion", {...})`), and make the ALB depend on it. It's broader: every public subnet in the VPC is reachable through the internet gateway again.
 
