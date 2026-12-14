@@ -7,7 +7,6 @@ import {
   ResponseType,
   RestApi,
 } from "aws-cdk-lib/aws-apigateway";
-import { CfnVPCBlockPublicAccessExclusion, IVpc } from "aws-cdk-lib/aws-ec2";
 import { ApplicationLoadBalancedFargateService } from "aws-cdk-lib/aws-ecs-patterns";
 import {
   ListenerAction,
@@ -28,8 +27,9 @@ import {
   NextjsCache,
   NextjsRegionalFunctions,
 } from "cdk-nextjs";
-import { Construct, IConstruct } from "constructs";
+import { Construct } from "constructs";
 import { join } from "node:path";
+import { excludeFromVpcBlockPublicAccess } from "../../shared/exclude-from-vpc-bpa";
 
 /**
  * The stacks the load tests run against: each root construct, deploying
@@ -94,8 +94,8 @@ class LoadTestStack extends Stack {
           buildDirectory,
           healthCheckPath,
         });
-        // CloudFront keeps reaching the internal ALB when VPC Block Public
-        // Access is on.
+        // CloudFront keeps reaching the internal ALB, and the tasks their NAT
+        // gateway, when VPC Block Public Access is on.
         excludeFromVpcBlockPublicAccess(
           containers.nextjsContainers.ecsCluster.vpc,
           containers.nextjsContainers.albFargateService.loadBalancer,
@@ -109,7 +109,8 @@ class LoadTestStack extends Stack {
           buildDirectory,
           healthCheckPath,
         });
-        // The ALB keeps its traffic when VPC Block Public Access is on.
+        // The ALB keeps its traffic, and the tasks their NAT gateways, when VPC
+        // Block Public Access is on.
         excludeFromVpcBlockPublicAccess(
           containers.nextjsContainers.ecsCluster.vpc,
           containers.nextjsContainers.albFargateService.loadBalancer,
@@ -149,27 +150,6 @@ class LoadTestStack extends Stack {
       key: "RevalidationTableName",
     });
   }
-}
-
-/**
- * One bidirectional VPC Block Public Access exclusion for the whole VPC (an
- * account gets 50 per Region), a child of the VPC so its logical ID is stable.
- * The ALB waits for it. A copy of examples/shared/exclude-from-vpc-bpa.ts:
- * load-tests is its own package, with its own aws-cdk-lib.
- */
-function excludeFromVpcBlockPublicAccess(
-  vpc: IVpc,
-  loadBalancer: IConstruct,
-): void {
-  const exclusion = new CfnVPCBlockPublicAccessExclusion(
-    vpc,
-    "BlockPublicAccessExclusion",
-    {
-      internetGatewayExclusionMode: "allow-bidirectional",
-      vpcId: vpc.vpcId,
-    },
-  );
-  loadBalancer.node.addDependency(exclusion);
 }
 
 function scaleOnCpu(service: ApplicationLoadBalancedFargateService): void {

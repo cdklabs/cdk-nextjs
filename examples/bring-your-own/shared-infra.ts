@@ -66,7 +66,8 @@ export class SharedInfraStack extends Stack {
       vpc,
       internetFacing: true,
     });
-    // The ALB keeps its traffic when VPC Block Public Access is on.
+    // The ALB keeps its traffic, and the branch stacks' tasks their NAT
+    // gateway, when VPC Block Public Access is on.
     excludeFromVpcBlockPublicAccess(vpc, alb);
 
     const listener = alb.addListener("HttpListener", {
