@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { App, Stack } from "aws-cdk-lib";
 import { Architecture } from "aws-cdk-lib/aws-lambda";
 import {
@@ -556,6 +557,22 @@ describe("patchClientChunk", () => {
         "chunk.js",
       ),
     ).toThrow(/Re-run `next build`/);
+  });
+
+  it("leaves a sloppy-mode chunk sloppy (#376)", () => {
+    // A `"use strict"` opening the bundled patch would apply to the whole
+    // chunk, and webpack's `main-app` assigns the undeclared `_N_E`.
+    const patch = readFileSync(
+      join(__dirname, "../../lib/nextjs-build/patch-fetch.js"),
+      "utf-8",
+    );
+    const webpackChunk = "(() => { _N_E = 'runtime'; })();";
+    const context: Record<string, unknown> = { fetch: () => {} };
+    runInNewContext(
+      patchClientChunk(webpackChunk, patch, "main-app.js")!,
+      context,
+    );
+    expect(context._N_E).toBe("runtime");
   });
 });
 
