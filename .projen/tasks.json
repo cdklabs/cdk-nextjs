@@ -432,7 +432,8 @@
             "--platform=browser",
             "--outfile=lib/nextjs-build/patch-fetch.js",
             "--packages=bundle",
-            "--minify"
+            "--minify",
+            "--tsconfig-raw={\"compilerOptions\":{\"alwaysStrict\":false}}"
           ]
         }
       ]
@@ -451,6 +452,7 @@
             "--outfile=lib/nextjs-build/patch-fetch.js",
             "--packages=bundle",
             "--minify",
+            "--tsconfig-raw={\"compilerOptions\":{\"alwaysStrict\":false}}",
             "--watch"
           ]
         }
