@@ -758,6 +758,30 @@
         "segment cache (metadata) requests only the head when the page segments are cached"
       ],
       "flakey": []
+    },
+    "test/e2e/third-parties/index.test.ts": {
+      "comment": [
+        "3 of 4 cases; renders GTM skipped. It loads Google Tag Manager for the made-up container",
+        "`GTM-XYZ` and waits for `window.google_tag_manager['GTM-XYZ']`, which only Google's own",
+        "gtm.js defines. Between the 2026-12-07 and 2026-12-13 scheduled runs googletagmanager.com",
+        "began answering gtm.js for an unknown container with a 404, so the object never appears:",
+        "both attempts, every NextjsType. The `_next-gtm` script tag itself still renders. Upstream",
+        "(a fixture that depends on a live third-party response); see docs/harness-coverage.md."
+      ],
+      "failed": ["@next/third-parties basic usage renders GTM"],
+      "flakey": []
+    },
+    "test/e2e/app-dir/third-parties/basic.test.ts": {
+      "comment": [
+        "3 of 4 cases; renders GTM skipped. It loads Google Tag Manager for the made-up container",
+        "`GTM-XYZ` and waits for `window.google_tag_manager['GTM-XYZ']`, which only Google's own",
+        "gtm.js defines. Between the 2026-12-07 and 2026-12-13 scheduled runs googletagmanager.com",
+        "began answering gtm.js for an unknown container with a 404, so the object never appears:",
+        "both attempts, every NextjsType. The `_next-gtm` script tag itself still renders. Upstream",
+        "(a fixture that depends on a live third-party response); see docs/harness-coverage.md."
+      ],
+      "failed": ["@next/third-parties basic usage renders GTM"],
+      "flakey": []
     }
   },
   "excluded-notes": {
@@ -947,7 +971,7 @@
     "next-version": "16.4.6",
     "e2e-files": 1225,
     "included": 421,
-    "included-in-part": 16,
+    "included-in-part": 18,
     "edge-free": 1020,
     "candidates": 171,
     "disqualified-by": {
