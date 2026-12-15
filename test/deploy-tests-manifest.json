@@ -769,9 +769,7 @@
         "(a fixture that depends on a live third-party response). vercel/next.js#103124 (16.4.x:",
         "#103152) stubs the script instead; drop this entry once the pin includes it. See docs/harness-coverage.md."
       ],
-      "failed": [
-        "@next/third-parties basic usage renders GTM"
-      ],
+      "failed": ["@next/third-parties basic usage renders GTM"],
       "flakey": []
     },
     "test/e2e/app-dir/third-parties/basic.test.ts": {
@@ -784,9 +782,7 @@
         "(a fixture that depends on a live third-party response). vercel/next.js#103124 (16.4.x:",
         "#103152) stubs the script instead; drop this entry once the pin includes it. See docs/harness-coverage.md."
       ],
-      "failed": [
-        "@next/third-parties basic usage renders GTM"
-      ],
+      "failed": ["@next/third-parties basic usage renders GTM"],
       "flakey": []
     }
   },
