@@ -40,7 +40,7 @@ verify, which every e2e-harness run does in shard 1).
 | candidates after every screen | **171** |
 | deployed and screened         | 472     |
 | in `rules.include`            | 421     |
-| plus, per-case, in `suites`   | 16      |
+| plus, per-case, in `suites`   | 18      |
 
 16.4 reopened the candidate pool. next.js replaced most `skipDeployment: true`
 calls with `// @force-gate !deploy` pragmas, and in doing so dropped the deploy
@@ -57,10 +57,10 @@ included files passing on each scheduled run.
 
 | Verdict       | Files                                                                                                                                                                                                                                                                                                                                                                        |
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| pass          | 419 whole files, plus the passing cases of the 16 `suites` files                                                                                                                                                                                                                                                                                                             |
+| pass          | 417 whole files, plus the passing cases of the 18 `suites` files                                                                                                                                                                                                                                                                                                             |
 | fixed         | the defects in the table below                                                                                                                                                                                                                                                                                                                                               |
 | bug           | none open                                                                                                                                                                                                                                                                                                                                                                    |
-| upstream      | 2 — `rewrites-destination-query-array`, `incremental-cache-path-traversal`                                                                                                                                                                                                                                                                                                   |
+| upstream      | 2 — `rewrites-destination-query-array`, `incremental-cache-path-traversal`, plus the skipped `renders GTM` case of both `third-parties` files                                                                                                                                                                                                                                |
 | unsupported   | 4 whole files (`prerender-encoding`, `middleware-fetches-with-any-http-method`, `revalidate-dynamic`, `proxy-readable-toweb`), plus the skipped cases of `trailingslash`, `revalidate-path-with-rewrites`, `partial-fallback-shell-upgrade`, `cached-navigations` and the 6 `invalid-static-asset-404-*` files, and 203 files the edge screen disqualifies without deploying |
 | CDN-inherent  | the 4 skipped cases of `dynamic-route-interpolation`                                                                                                                                                                                                                                                                                                                         |
 | architectural | the 2 skipped `resume-data-cache` cases                                                                                                                                                                                                                                                                                                                                      |
@@ -136,8 +136,9 @@ The list is the manifest's `rules.include`; it is not duplicated here. Notes wor
 having when one of them goes red:
 
 - **Retry passes.** `app-dir/router-autoscroll`, `app-dir/bfcache-regression` and
-  `app-dir/third-parties` (back in `rules.include` from the 16.4.6 pin) each failed attempt 0 once on their
-  own scroll or embed assertions, with no cdk-nextjs error, and passed on retry 1.
+  `app-dir/third-parties` (back in `rules.include` from the 16.4.6 pin; its GTM case
+  is now in `suites`, see below) each failed attempt 0 once on their own scroll or
+  embed assertions, with no cdk-nextjs error, and passed on retry 1.
   The harness runs `--retries 1`. Suspect these first if a run goes red for no
   other reason.
 - **Slowest file:** `instrumentation-client-hook`, ~677s.
@@ -180,6 +181,7 @@ verdict below.
 | `app-dir/metadata-streaming-parallel-routes`                       | 4 / 6      | 2 `should only bundle the selected metadata resolution implementation` — no signal (`@gate !deploy` inversion) |
 | `app-dir/segment-cache/metadata`                                   | 2 / 3      | `requests only the head when the page segments are cached` — no signal (`@gate !deploy` inversion)             |
 | `app-dir/segment-cache/cached-navigations`                         | 19 / 20    | `caches a fully static on-demand param for repeated navigations` — unsupported (`next start` serving)          |
+| `third-parties` (+ `app-dir/third-parties/basic`)                  | 3 / 4 each | `renders GTM` — upstream (Google now 404s the fixture's made-up GTM container)                                 |
 
 The `next-form` case submits right after the page loads and waits for the loading
 state the router prefetched; where the prefetch has not landed, `#loading` never
@@ -284,6 +286,22 @@ is fixed (defect 35: we now answer 200, byte-identical to `next start`). Its
 `describe.skip` is conditional on `__NEXT_CACHE_COMPONENTS`, which the harness does
 not set, so the screen does not remove it. **Recheck:** when #99154 lands, run it
 offline first (`scripts/e2e-offline.sh incremental-cache-path-traversal`).
+
+### `third-parties` waits on Google Tag Manager for a container that does not exist
+
+1 case in each of `third-parties` and `app-dir/third-parties/basic`. `renders GTM`
+renders `<GoogleTagManager gtmId="GTM-XYZ" />` and retries until
+`window.google_tag_manager['GTM-XYZ']` exists. Only Google's own `gtm.js` defines
+that object, and between the 2026-12-07 and 2026-12-13 scheduled runs
+`www.googletagmanager.com/gtm.js?id=GTM-XYZ` began answering 404, as it does for
+any unknown container, so the case failed both attempts on every type. The
+`script#_next-gtm` tag it waits for first does render, and the GA case, whose
+`gtag/js?id=GA-XYZ` still answers 200, passes. Nothing cdk-nextjs serves is
+involved. next.js fixed both files by stubbing Google's scripts with Playwright's
+`page.route` ([vercel/next.js#103124](https://github.com/vercel/next.js/pull/103124),
+backported to 16.4.x as [#103152](https://github.com/vercel/next.js/pull/103152)),
+after v16.4.6 and v16.5.1. **Recheck:** drop the two `suites` entries once the pin
+is a release that includes it.
 
 ## Upstream — a bug in the adapter routing library
 
