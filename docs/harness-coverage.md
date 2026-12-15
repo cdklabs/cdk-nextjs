@@ -297,9 +297,11 @@ that object, and between the 2026-12-07 and 2026-12-13 scheduled runs
 any unknown container, so the case failed both attempts on every type. The
 `script#_next-gtm` tag it waits for first does render, and the GA case, whose
 `gtag/js?id=GA-XYZ` still answers 200, passes. Nothing cdk-nextjs serves is
-involved. **Recheck:** when next.js changes the fixture, or if
-`curl -sI 'https://www.googletagmanager.com/gtm.js?id=GTM-XYZ'` answers 200 again,
-drop the two `suites` entries.
+involved. next.js fixed both files by stubbing Google's scripts with Playwright's
+`page.route` ([vercel/next.js#103124](https://github.com/vercel/next.js/pull/103124),
+backported to 16.4.x as [#103152](https://github.com/vercel/next.js/pull/103152)),
+after v16.4.6 and v16.5.1. **Recheck:** drop the two `suites` entries once the pin
+is a release that includes it.
 
 ## Upstream — a bug in the adapter routing library
 

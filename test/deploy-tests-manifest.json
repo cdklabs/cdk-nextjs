@@ -766,9 +766,12 @@
         "gtm.js defines. Between the 2026-12-07 and 2026-12-13 scheduled runs googletagmanager.com",
         "began answering gtm.js for an unknown container with a 404, so the object never appears:",
         "both attempts, every NextjsType. The `_next-gtm` script tag itself still renders. Upstream",
-        "(a fixture that depends on a live third-party response); see docs/harness-coverage.md."
+        "(a fixture that depends on a live third-party response). vercel/next.js#103124 (16.4.x:",
+        "#103152) stubs the script instead; drop this entry once the pin includes it. See docs/harness-coverage.md."
       ],
-      "failed": ["@next/third-parties basic usage renders GTM"],
+      "failed": [
+        "@next/third-parties basic usage renders GTM"
+      ],
       "flakey": []
     },
     "test/e2e/app-dir/third-parties/basic.test.ts": {
@@ -778,9 +781,12 @@
         "gtm.js defines. Between the 2026-12-07 and 2026-12-13 scheduled runs googletagmanager.com",
         "began answering gtm.js for an unknown container with a 404, so the object never appears:",
         "both attempts, every NextjsType. The `_next-gtm` script tag itself still renders. Upstream",
-        "(a fixture that depends on a live third-party response); see docs/harness-coverage.md."
+        "(a fixture that depends on a live third-party response). vercel/next.js#103124 (16.4.x:",
+        "#103152) stubs the script instead; drop this entry once the pin includes it. See docs/harness-coverage.md."
       ],
-      "failed": ["@next/third-parties basic usage renders GTM"],
+      "failed": [
+        "@next/third-parties basic usage renders GTM"
+      ],
       "flakey": []
     }
   },
