@@ -406,26 +406,24 @@ type TransformOptions = Parameters<ImageOptimizerModule["imageOptimizer"]>[2];
  * limits, so pick by the export.
  */
 export function transformOptionsFor(
-  optimizer: Pick<ImageOptimizerModule, "getImageOptimizerTransformOptions">,
+  optimizer: Partial<
+    Pick<ImageOptimizerModule, "getImageOptimizerTransformOptions">
+  >,
   nextConfig: NextConfigComplete,
 ): TransformOptions {
-  const images = {
-    dangerouslyAllowSVG: nextConfig.images.dangerouslyAllowSVG,
-    minimumCacheTTL: nextConfig.images.minimumCacheTTL,
-  };
-  const { getImageOptimizerTransformOptions } = optimizer as Partial<
-    typeof optimizer
-  >;
+  const { getImageOptimizerTransformOptions } = optimizer;
   if (getImageOptimizerTransformOptions) {
-    return getImageOptimizerTransformOptions({
-      experimental: nextConfig.experimental,
-      images,
-    });
+    // The whole config, as `next start` passes it, so a field a later release
+    // reads isn't silently missing.
+    return getImageOptimizerTransformOptions(nextConfig);
   }
   // Next.js before 16.5, typed against 16.5's signature.
   return {
     experimental: nextConfig.experimental,
-    images,
+    images: {
+      dangerouslyAllowSVG: nextConfig.images.dangerouslyAllowSVG,
+      minimumCacheTTL: nextConfig.images.minimumCacheTTL,
+    },
   } as TransformOptions;
 }
 

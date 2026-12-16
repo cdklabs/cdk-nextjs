@@ -605,12 +605,7 @@ describe("transformOptionsFor", () => {
   });
 
   it("passes the config-shaped object to a next before 16.5", () => {
-    expect(
-      transformOptionsFor(
-        {} as Parameters<typeof transformOptionsFor>[0],
-        nextConfig,
-      ),
-    ).toEqual({
+    expect(transformOptionsFor({}, nextConfig)).toEqual({
       experimental: nextConfig.experimental,
       images: { dangerouslyAllowSVG: true, minimumCacheTTL: 99 },
     });
