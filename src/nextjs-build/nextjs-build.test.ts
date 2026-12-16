@@ -175,6 +175,12 @@ describe("isPlatformBinaryPackage", () => {
     ["node_modules/@next", "safe-image-optimization-wasm32", false],
     ["node_modules/@next", "safe-image-optimization-freebsd-wasm", false],
     ["node_modules/.pnpm", "@next+safe-image-optimization-wasm32@0.0.5", false],
+    // A native worker's store entry whose peer suffix happens to say "wasm".
+    [
+      "node_modules/.pnpm",
+      "@next+safe-image-optimization-linux-x64-gnu@0.0.5_wasm-peer@1.0.0",
+      true,
+    ],
   ])("%s/%s is %s", (parent, name, expected) => {
     expect(isPlatformBinaryPackage(join(dir, parent), name)).toBe(expected);
   });

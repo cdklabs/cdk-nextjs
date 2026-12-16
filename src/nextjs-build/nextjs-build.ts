@@ -802,10 +802,10 @@ export class NextjsBuild extends Construct {
    * `sharp`'s binaries are installed wherever `sharp` is staged.
    * `@next/safe-image-optimization`'s worker is installed only when
    * `experimental.imgOptSafeMode` is on: Next.js loads it under that flag
-   * alone, so otherwise it would add a 5 MB executable to every root for
-   * nothing. With the flag off, only workers for other platforms are removed: a
-   * build on the target keeps its own, as it did before, for an app that uses
-   * the package itself.
+   * alone, so otherwise it would add a 5 MB executable to every root built off
+   * the target for nothing. With the flag off, only workers for other platforms
+   * are removed: a build on the target keeps its own in each root that staged
+   * it, as it did before, for an app that uses the package itself.
    *
    * Only a root with the optimizer staged gets the binaries: the image
    * optimizer brings it into `default`, which serves every `/_next/image`, and
@@ -1324,11 +1324,15 @@ export function isPlatformBinaryPackage(
 ): boolean {
   const segments = parentPath.split(sep);
   const parent = segments[segments.length - 1];
+  // A store entry's name goes on past the package's: `@version`, then any peer
+  // suffix. Only the package's own name says whether it's `portable`.
+  const at = parent === ".pnpm" ? name.indexOf("@", 1) : -1;
+  const packageName = at === -1 ? name : name.slice(0, at);
   const scoped = [SHARP_BINARIES, SAFE_IMAGE_OPTIMIZATION_BINARIES].some(
     ({ scope, prefix, portable }) =>
       ((parent === scope && name.startsWith(prefix)) ||
         (parent === ".pnpm" && name.startsWith(`${scope}+${prefix}`))) &&
-      !(portable && name.includes(portable)),
+      !(portable && packageName.includes(portable)),
   );
   return scoped && segments.includes("node_modules");
 }

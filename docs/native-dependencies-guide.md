@@ -75,8 +75,8 @@ after your own build.
 The warning checks the script's result: `NextjsBuild` runs the check after
 `buildCommand` and after it stages the image optimizers. If the script stages
 nothing, for example because a cdk-nextjs release changed the staged layout, the
-foreign addon stays and synth warns. Run `cdk synth --strict` in CI so that a staging
-miss stops the deploy instead of shipping.
+foreign binary stays and synth warns. Run `cdk synth --strict` in CI so that a
+staging miss stops the deploy instead of shipping.
 
 `npm pack` fetches the tarball from the registry without your package manager's
 checks: it doesn't verify the lockfile's integrity hash, and it ignores rules
