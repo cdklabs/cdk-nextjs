@@ -338,6 +338,13 @@ function bundle(): javascript.Bundle[] {
     target: "chrome111,firefox111,safari16.4,edge111",
     minify: true,
     outfile: "../../../lib/nextjs-build/patch-fetch.js",
+    // Prepended to Next's client entry chunk, a sloppy-mode script, so it must
+    // not open with the `"use strict"` the repo tsconfig's `alwaysStrict`
+    // makes esbuild emit: it would make the whole chunk strict, and webpack's
+    // `_N_E=e.O()` would throw (#376).
+    esbuildArgs: {
+      "--tsconfig-raw": '{"compilerOptions":{"alwaysStrict":false}}',
+    },
   });
   // The request-handling shells: Event Functions, Containers, Web Functions.
   // "next" stays external: the deployment already carries the traced `next`
