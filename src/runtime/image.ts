@@ -286,7 +286,7 @@ export class RuntimeImageOptimizer {
       );
     } catch (error) {
       const { statusCode, message } = resolveErrorResponse(error, ImageError);
-      if (statusCode >= 500) {
+      if (statusCode >= 500 && !loggedSourceErrors.has(error as object)) {
         console.error("Image optimization failed:", error);
       }
       sendText(res, statusCode, message);
@@ -364,9 +364,23 @@ export class RuntimeImageOptimizer {
           "optimizer cannot fetch",
       );
     }
-    const invalid = '"url" parameter is valid but internal response is invalid';
+    // Each logged as `next start` logs it, with the source, and once: the
+    // handler's own 5xx log skips these.
+    const reject = (status: number, ...log: unknown[]) => {
+      console.error(...log);
+      const error = new optimizer.ImageError(
+        status,
+        '"url" parameter is valid but internal response is invalid',
+      );
+      loggedSourceErrors.add(error);
+      return error;
+    };
     if (response.tooLarge) {
-      throw new optimizer.ImageError(413, invalid);
+      throw reject(
+        413,
+        "internal image response exceeded maximum size for",
+        href,
+      );
     }
     // A route's error page, or a placeholder it sends with a 404, is the
     // route's answer, not an image to optimize and cache for minimumCacheTTL:
@@ -375,11 +389,15 @@ export class RuntimeImageOptimizer {
     // not followed here (16.5 follows a same-app one).
     const { statusCode } = response;
     if (!statusCode || statusCode < 200 || statusCode > 299) {
-      console.error("Internal image response failed for", href, statusCode);
-      throw new optimizer.ImageError(statusCode, invalid);
+      throw reject(
+        statusCode,
+        "internal image response failed for",
+        href,
+        statusCode,
+      );
     }
     if (response.body.length === 0) {
-      throw new optimizer.ImageError(400, invalid);
+      throw reject(400, "internal image response is empty for", href);
     }
     return {
       buffer: response.body,
@@ -392,6 +410,12 @@ export class RuntimeImageOptimizer {
     };
   }
 }
+
+/**
+ * Errors `fetchLocal` has already logged, with their source, so the handler
+ * doesn't log them a second time.
+ */
+const loggedSourceErrors = new WeakSet<object>();
 
 /**
  * `CachedRouteKind.IMAGE`, which is also `RouteKind.IMAGE`. Restated: the enum is

@@ -434,14 +434,22 @@ describe("RuntimeImageOptimizer sources", () => {
   });
 
   it("answers 400 when the route sends no body", async () => {
-    const { head } = await request("/api/avatar?id=42", {
-      via: withS3Miss(async () => ({
-        statusCode: 200,
-        headers: {},
-        body: Buffer.alloc(0),
-      })),
-    });
-    expect(head.statusCode).toBe(400);
+    const error = jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { head } = await request("/api/avatar?id=42", {
+        via: withS3Miss(async () => ({
+          statusCode: 200,
+          headers: {},
+          body: Buffer.alloc(0),
+        })),
+      });
+      expect(head.statusCode).toBe(400);
+      expect(error.mock.calls).toEqual([
+        ["internal image response is empty for", "/api/avatar?id=42"],
+      ]);
+    } finally {
+      error.mockRestore();
+    }
   });
 
   // `next start`'s `fetchInternalImage` throws an `ImageError` with the
@@ -482,11 +490,19 @@ describe("RuntimeImageOptimizer sources", () => {
         const second = await request("/api/avatar?id=gone", { via });
         expect(second.head.statusCode).toBe(expected);
         expect(fetchInternal).toHaveBeenCalledTimes(2);
-        expect(error).toHaveBeenCalledWith(
-          "Internal image response failed for",
-          "/api/avatar?id=gone",
-          statusCode,
-        );
+        // Once per request, as `next start` logs it.
+        expect(error.mock.calls).toEqual([
+          [
+            "internal image response failed for",
+            "/api/avatar?id=gone",
+            statusCode,
+          ],
+          [
+            "internal image response failed for",
+            "/api/avatar?id=gone",
+            statusCode,
+          ],
+        ]);
         expect(imageOptimizer).not.toHaveBeenCalled();
       } finally {
         error.mockRestore();
@@ -530,16 +546,24 @@ describe("RuntimeImageOptimizer sources", () => {
   // `images.maximumResponseBody`, which `next start` enforces on local
   // sources too: past it, the source is not read into memory.
   it("answers 413 for a route response over maximumResponseBody", async () => {
-    const { head } = await request("/api/export", {
-      via: withS3Miss(async () => ({
-        statusCode: 0,
-        headers: {},
-        body: Buffer.alloc(0),
-        tooLarge: true,
-      })),
-    });
-    expect(head.statusCode).toBe(413);
-    expect(imageOptimizer).not.toHaveBeenCalled();
+    const error = jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { head } = await request("/api/export", {
+        via: withS3Miss(async () => ({
+          statusCode: 0,
+          headers: {},
+          body: Buffer.alloc(0),
+          tooLarge: true,
+        })),
+      });
+      expect(head.statusCode).toBe(413);
+      expect(imageOptimizer).not.toHaveBeenCalled();
+      expect(error.mock.calls).toEqual([
+        ["internal image response exceeded maximum size for", "/api/export"],
+      ]);
+    } finally {
+      error.mockRestore();
+    }
   });
 
   it("answers 413 for an S3 object over maximumResponseBody", async () => {
