@@ -530,7 +530,8 @@
         "makes no request, because the platform answers the RSC navigation with a completed",
         "prerender ('#'-marked). cdk-nextjs runs Next.js like `next start`, which answers it with",
         "a live render (unmarked, so partial) - the case's own non-deploy branch expects exactly",
-        "that request. Unsupported (next start serving model); see docs/harness-coverage.md."
+        "that request. Unsupported (next start serving model); see docs/harness-coverage.md.",
+        "Regional Containers skips one more, through `rules.excludeByType`."
       ],
       "failed": [
         "cached navigations caches a fully static on-demand param for repeated navigations"
@@ -583,15 +584,10 @@
     },
     "test/e2e/app-dir/resume-data-cache/resume-data-cache.test.ts": {
       "comment": [
-        "3 of 8 cases; 3 skipped, and 2 more are `@force-gate !deploy` upstream. Since 16.5 the fixture's",
-        "tags and fetch keys carry a prefix from `nextTestSetup({ env: { NEXT_TEST_CACHE_TAG_PREFIX } })`.",
-        "next.js's own deploy path hands a test's `env` to both the build and the runtime (`vercel",
-        "deploy --build-env --env`); the harness's deploy script only builds with it, so the prerender",
-        "tags `resume-data-cache:default:...` while the deployed server tags and revalidates",
-        "`undefined:...`. The fetch key differs between the two, so the resume fetches again (a second",
-        "value), and `updateTag` misses the prerendered entry. Every NextjsType, both attempts, in the",
-        "2026-12-16 re-check. Unsupported (a test's `env` reaches `next build`, not the deployed app:",
-        "forwarding it would forward the runner's AWS credentials too); see docs/harness-coverage.md."
+        "2 of 8 cases; 3 skipped, and 3 more gated out of deploy mode upstream (one passes without",
+        "running). The 3 read `NEXT_TEST_CACHE_TAG_PREFIX`, set by `nextTestSetup({ env })`, at request",
+        "time, and the deployed app never gets it. Unsupported (a test's `env` reaches `next build`, not",
+        "the deployed app); see docs/harness-coverage.md."
       ],
       "failed": [
         "resume-data-cache should have consistent data between static and dynamic renders fetch cache initial",

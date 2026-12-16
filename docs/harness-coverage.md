@@ -154,8 +154,9 @@ having when one of them goes red:
   ([vercel/next.js#103124](https://github.com/vercel/next.js/pull/103124)), and both
   files passed whole on every type, attempt 0, in the 2026-12-16 re-check.
 - **Retry passes.** `app-dir/router-autoscroll`, `app-dir/bfcache-regression` and
-  `app-dir/third-parties` (back in `rules.include` from the 16.4.6 pin) each failed attempt 0 once on their own scroll or
-  embed assertions, with no cdk-nextjs error, and passed on retry 1.
+  `app-dir/third-parties` (back in `rules.include` from the 16.4.6 pin) each failed
+  attempt 0 once on their own scroll or embed assertions, with no cdk-nextjs error,
+  and passed on retry 1.
   The harness runs `--retries 1`. Suspect these first if a run goes red for no
   other reason.
 - **Slowest file:** `instrumentation-client-hook`, ~677s.
@@ -187,7 +188,7 @@ verdict below.
 | File                                                               | Cases      | Skipped, and why                                                                                               |
 | ------------------------------------------------------------------ | ---------- | -------------------------------------------------------------------------------------------------------------- |
 | `app-dir/trailingslash`                                            | 6 / 8      | 2 `should revalidate a page with generated static params` — unsupported (async invalidation)                   |
-| `app-dir/resume-data-cache`                                        | 3 / 6      | 3 reading `NEXT_TEST_CACHE_TAG_PREFIX` at request time — unsupported (test `env` not deployed)                 |
+| `app-dir/resume-data-cache`                                        | 2 / 5      | 3 reading `NEXT_TEST_CACHE_TAG_PREFIX` at request time — unsupported (test `env` not deployed)                 |
 | `dynamic-route-interpolation`                                      | 3 / 7      | 4 requesting unencoded `[`/`]` — CDN-inherent                                                                  |
 | `app-dir/revalidate-path-with-rewrites`                            | 1 / 2      | `static page` — unsupported (async invalidation)                                                               |
 | `app-dir/partial-fallback-shell-upgrade`                           | 10 / 13    | 3 waiting for `x-vercel-cache: HIT` — unsupported (Vercel's response header)                                   |
@@ -430,8 +431,9 @@ the 2026-10-07 run, with no deploy error.
 
 ### An on-demand param's RSC navigation is a live render, not a prerender
 
-`app-dir/segment-cache/cached-navigations` (1 of 22, via `suites`), new in 16.4:
-`caches a fully static on-demand param for repeated navigations`. Its
+`app-dir/segment-cache/cached-navigations` (1 of 22 via `suites`, and one more
+on Regional Containers, below), new in 16.4: `caches a fully static on-demand
+param for repeated navigations`. Its
 `isNextDeploy` branch navigates to `/fully-static-params/t4` (not in
 `generateStaticParams`) and expects a repeat visit a minute later to make no
 request, because "the platform serves a completed static prerender". On Vercel,
