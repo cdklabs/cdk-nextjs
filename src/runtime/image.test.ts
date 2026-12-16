@@ -436,12 +436,70 @@ describe("RuntimeImageOptimizer sources", () => {
   it("answers 400 when the route sends no body", async () => {
     const { head } = await request("/api/avatar?id=42", {
       via: withS3Miss(async () => ({
-        statusCode: 404,
+        statusCode: 200,
         headers: {},
         body: Buffer.alloc(0),
       })),
     });
     expect(head.statusCode).toBe(400);
+  });
+
+  // `next start`'s `fetchInternalImage` throws an `ImageError` with the
+  // route's own status for anything outside 2xx, so a placeholder sent with a
+  // 404 is not optimized, and not cached as a 200 for minimumCacheTTL.
+  // `ImageError` turns a status under 400 into a 500.
+  it.each([
+    [
+      "a 404 with a placeholder image",
+      404,
+      "image/png",
+      "placeholder-png",
+      404,
+    ],
+    ["a 404 error page", 404, "text/html", "<h1>Not Found</h1>", 404],
+    ["a 500", 500, "image/png", "error-png", 500],
+    ["a redirect, which is not followed", 307, "text/plain", "/elsewhere", 500],
+  ])(
+    "answers %s as next start does",
+    async (_name, statusCode, contentType, body, expected) => {
+      // The 500s are logged, as the optimizer logs every 5xx.
+      const error = jest.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const fetchInternal = jest.fn(async () => ({
+          statusCode,
+          headers: { "content-type": contentType },
+          body: Buffer.from(body),
+        }));
+        const via = withS3Miss(fetchInternal);
+        const first = await request("/api/avatar?id=gone", { via });
+        expect(first.head.statusCode).toBe(expected);
+        expect(first.body).toMatch(/"url" parameter is valid/);
+        expect(imageOptimizer).not.toHaveBeenCalled();
+        expect(MapCacheHandler.entries.size).toBe(0);
+
+        // Not cached either: asked again, the route is asked again.
+        const second = await request("/api/avatar?id=gone", { via });
+        expect(second.head.statusCode).toBe(expected);
+        expect(fetchInternal).toHaveBeenCalledTimes(2);
+        expect(imageOptimizer).not.toHaveBeenCalled();
+      } finally {
+        error.mockRestore();
+      }
+    },
+  );
+
+  it("optimizes any 2xx from the route", async () => {
+    const { head } = await request("/api/avatar?id=42", {
+      via: withS3Miss(async () => ({
+        statusCode: 203,
+        headers: { "content-type": "image/png" },
+        body: Buffer.from("route-bytes"),
+      })),
+    });
+    expect(head.statusCode).toBe(200);
+    expect((imageOptimizer as jest.Mock).mock.lastCall[0]).toMatchObject({
+      buffer: Buffer.from("route-bytes"),
+    });
   });
 
   it("answers an explicit 502 for a source served by another functionGroups group", async () => {

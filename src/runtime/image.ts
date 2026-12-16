@@ -370,7 +370,19 @@ export class RuntimeImageOptimizer {
         '"url" parameter is valid but internal response is invalid',
       );
     }
-    if (!response.statusCode || response.body.length === 0) {
+    // A route's error page, or a placeholder it sends with a 404, is the
+    // route's answer, not an image to optimize and cache for minimumCacheTTL:
+    // a 4xx or 5xx is the optimizer's status too. `ImageError` makes anything
+    // under 400 a 500, so a redirect, which is not followed, answers 500, as
+    // under `next start`. No status at all is not an answer, and a 400.
+    const { statusCode } = response;
+    if (statusCode && (statusCode < 200 || statusCode > 299)) {
+      throw new optimizer.ImageError(
+        statusCode,
+        '"url" parameter is valid but internal response is invalid',
+      );
+    }
+    if (!statusCode || response.body.length === 0) {
       throw new optimizer.ImageError(
         400,
         '"url" parameter is valid but internal response is invalid',
