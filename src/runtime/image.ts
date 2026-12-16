@@ -166,8 +166,8 @@ export class RuntimeImageOptimizer {
               req,
               href,
               nextConfig,
-              imagesConfig.maximumResponseBody,
               next.optimizer,
+              imagesConfig.maximumRedirects,
             );
 
         const optimized = await imageOptimizer(
@@ -307,14 +307,23 @@ export class RuntimeImageOptimizer {
     return this.imageCache;
   }
 
+  /**
+   * A local source: the S3 file, else the app's routes. From Next.js 16.5 a
+   * route's redirect is followed as `fetchInternalImage` follows it, `count`
+   * hops at most: a relative target back through here (so S3 first, as `next
+   * start` serves a file before a route), an absolute one through
+   * `fetchExternalImage`.
+   */
   private async fetchLocal(
     req: ShimIncomingMessage,
     href: string,
     nextConfig: ReturnType<typeof loadImageRuntime>["nextConfig"],
-    maximumResponseBody: number,
     optimizer: NextImageModules["optimizer"],
-  ) {
+    count: number,
+  ): ReturnType<NextImageModules["optimizer"]["fetchExternalImage"]> {
     const { bucket, fetchInternal } = this.options;
+    const imagesConfig = nextConfig.images;
+    const { maximumResponseBody } = imagesConfig;
     // No bucket when the sources are on disk (`NextjsRegionalContainers`), and
     // the routes serve those as they serve anything S3 has no file for.
     if (bucket) {
@@ -364,6 +373,41 @@ export class RuntimeImageOptimizer {
         '"url" parameter is valid but internal response is invalid',
       );
     }
+    // `fetchInternalImage`'s redirect branch, from 16.5, step for step.
+    const location = firstValue(response.headers.location);
+    if (
+      followsInternalImageRedirects(optimizer) &&
+      isRedirectStatus(response.statusCode) &&
+      location &&
+      URL.canParse(location, INTERNAL_IMAGE_BASE_URL)
+    ) {
+      if (count === 0) {
+        console.error("internal image response had too many redirects", href);
+        throw new optimizer.ImageError(
+          508,
+          '"url" parameter is valid but internal response is invalid',
+        );
+      }
+      const target = validateRedirectLocation(location);
+      if ("errorMessage" in target) {
+        throw new optimizer.ImageError(400, target.errorMessage);
+      }
+      if (!target.isAbsolute) {
+        return this.fetchLocal(
+          req,
+          target.href,
+          nextConfig,
+          optimizer,
+          count - 1,
+        );
+      }
+      return optimizer.fetchExternalImage(
+        target.href,
+        imagesConfig.dangerouslyAllowLocalIP,
+        maximumResponseBody,
+        count - 1,
+      );
+    }
     if (!response.statusCode || response.body.length === 0) {
       throw new optimizer.ImageError(
         400,
@@ -380,6 +424,75 @@ export class RuntimeImageOptimizer {
       ),
     };
   }
+}
+
+/**
+ * Whether the app's `next` follows an internal image source's redirects, as
+ * `fetchInternalImage` does from 16.5. Told apart by an export rather than by
+ * the version, which a canary does not order: `getImageOptimizerTransformOptions`
+ * arrived in the same release, 16.5.0, and 16.4.x has neither. Before 16.5 a
+ * redirect answers 400, as `next start` does.
+ */
+export function followsInternalImageRedirects(
+  optimizer: Partial<
+    Pick<ImageOptimizerModule, "getImageOptimizerTransformOptions">
+  >,
+): boolean {
+  return typeof optimizer.getImageOptimizerTransformOptions === "function";
+}
+
+/** `INTERNAL_IMAGE_BASE_URL` in `image-optimizer.js`, which is not exported. */
+const INTERNAL_IMAGE_BASE_URL = "http://n";
+
+/** `isRedirectStatus` in `image-optimizer.js`, which is not exported. */
+function isRedirectStatus(statusCode: number): boolean {
+  return [301, 302, 303, 307, 308].includes(statusCode);
+}
+
+/**
+ * `validateUrlParam(location, imagesConfig, true)` from `image-optimizer.js`,
+ * restated because it is not exported: the checks `fetchInternalImage` makes
+ * on a redirect's `Location`, line for line. Like Next.js, it does not apply
+ * `localPatterns` or `remotePatterns` to the target, so a source may redirect
+ * to a CDN; an absolute target is still fetched through `fetchExternalImage`,
+ * which refuses a private address unless `images.dangerouslyAllowLocalIP` is
+ * set.
+ */
+export function validateRedirectLocation(
+  url: string,
+): { href: string; isAbsolute: boolean } | { errorMessage: string } {
+  if (!url) {
+    return { errorMessage: '"url" parameter is required' };
+  }
+  if (url.length > 3072) {
+    return { errorMessage: '"url" parameter is too long' };
+  }
+  if (url.startsWith("//")) {
+    return {
+      errorMessage: '"url" parameter cannot be a protocol-relative URL (//)',
+    };
+  }
+  if (url.startsWith("/")) {
+    // `parseUrl` from `next/dist/lib/url.js`: `undefined` rather than a throw.
+    let pathname = "";
+    try {
+      pathname = new URL(url, INTERNAL_IMAGE_BASE_URL).pathname;
+    } catch {}
+    if (/\/_next\/image($|\/)/.test(decodeURIComponent(pathname))) {
+      return { errorMessage: '"url" parameter cannot be recursive' };
+    }
+    return { href: url, isAbsolute: false };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return { errorMessage: '"url" parameter is invalid' };
+  }
+  if (!["http:", "https:"].includes(parsed.protocol)) {
+    return { errorMessage: '"url" parameter is invalid' };
+  }
+  return { href: parsed.toString(), isAbsolute: true };
 }
 
 /**
