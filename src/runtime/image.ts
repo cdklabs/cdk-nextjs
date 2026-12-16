@@ -173,13 +173,7 @@ export class RuntimeImageOptimizer {
         const optimized = await imageOptimizer(
           upstream,
           params,
-          {
-            experimental: nextConfig.experimental,
-            images: {
-              dangerouslyAllowSVG: imagesConfig.dangerouslyAllowSVG,
-              minimumCacheTTL: imagesConfig.minimumCacheTTL,
-            },
-          },
+          transformOptionsFor(next.optimizer, nextConfig),
           { isDev: false, previousCacheEntry },
         );
 
@@ -398,6 +392,40 @@ const IMAGE_KIND = "IMAGE" as CachedRouteKind.IMAGE;
 type PreviousImageEntry = Parameters<
   NextImageModules["optimizer"]["imageOptimizer"]
 >[3]["previousCacheEntry"];
+
+type ImageOptimizerModule = NextImageModules["optimizer"];
+
+/**
+ * `imageOptimizer`'s third argument, in the shape the app's `next` expects.
+ * Next.js 16.5 flattened it into `ImageOptimizerTransformOptions` and exports
+ * `getImageOptimizerTransformOptions` to build it from the config. Earlier
+ * releases have no such export and read `experimental` and `images` off a
+ * config-shaped object. Each ignores the other's shape without an error,
+ * falling back to its defaults for SVG, `minimumCacheTTL` and the `imgOpt*`
+ * limits, so pick by the export.
+ */
+export function transformOptionsFor(
+  optimizer: Pick<ImageOptimizerModule, "getImageOptimizerTransformOptions">,
+  nextConfig: NextConfigComplete,
+): Parameters<ImageOptimizerModule["imageOptimizer"]>[2] {
+  const images = {
+    dangerouslyAllowSVG: nextConfig.images.dangerouslyAllowSVG,
+    minimumCacheTTL: nextConfig.images.minimumCacheTTL,
+  };
+  const { getImageOptimizerTransformOptions } = optimizer as Partial<
+    typeof optimizer
+  >;
+  if (getImageOptimizerTransformOptions) {
+    return getImageOptimizerTransformOptions({
+      experimental: nextConfig.experimental,
+      images,
+    });
+  }
+  // Next.js before 16.5, typed against 16.5's signature.
+  return { experimental: nextConfig.experimental, images } as Parameters<
+    ImageOptimizerModule["imageOptimizer"]
+  >[2];
+}
 
 interface ImageCache {
   readonly responses: InstanceType<

@@ -26,6 +26,7 @@ These break if Next.js moves or renames a file, even in a patch release.
 
 - **Image optimization rebuilt from internals.** `src/runtime/image.ts` and `image-utils.ts` replay `next start`'s `handleNextImageRequest` step by step. They use:
   - `ImageOptimizerCache`, `imageOptimizer`, `fetchExternalImage`, `sendResponse` and `ImageError` from `server/image-optimizer.js`
+  - `getImageOptimizerTransformOptions` from the same file, from 16.5, when `imageOptimizer`'s third argument became a flat `ImageOptimizerTransformOptions`. Before 16.5 it took `experimental` and `images` off a config-shaped object, and we tell the two apart by whether the helper is exported.
   - `ResponseCache` from `server/response-cache`, with an internal options bag. Its constructor signature changed in 16.3.8, and we tell the two versions apart by matching an error message.
   - The undocumented constructor args of the app's `cacheHandler` (`_requestHeaders`, `revalidatedTags`, …)
 
