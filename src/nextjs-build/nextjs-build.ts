@@ -391,11 +391,10 @@ export class NextjsBuild extends Construct {
     const arch = toNodeArchitecture(this.architecture);
     const targets: ImageOptimizerTargets = {
       sharp: `${isFunctions ? "linux" : "linuxmusl"}-${arch}`,
-      safeImageOptimization: safeImageOptimizationEnabled(
+      safeImageOptimization: `linux-${arch}-${isFunctions ? "gnu" : "musl"}`,
+      installSafeImageOptimization: safeImageOptimizationEnabled(
         manifest.config.experimental,
-      )
-        ? `linux-${arch}-${isFunctions ? "gnu" : "musl"}`
-        : undefined,
+      ),
     };
     for (const root of this.deploymentRoots) {
       this.stageRuntime(root.path, shellFor(props.nextjsType), publicOnDisk);
@@ -802,9 +801,11 @@ export class NextjsBuild extends Construct {
    *
    * `sharp`'s binaries are installed wherever `sharp` is staged.
    * `@next/safe-image-optimization`'s worker is installed only when
-   * `experimental.imgOptSafeMode` is on (`targets.safeImageOptimization` set):
-   * Next.js loads it under that flag alone, so otherwise it would add a 5 MB
-   * executable to every root for nothing. The host's is removed either way.
+   * `experimental.imgOptSafeMode` is on: Next.js loads it under that flag
+   * alone, so otherwise it would add a 5 MB executable to every root for
+   * nothing. With the flag off, only workers for other platforms are removed: a
+   * build on the target keeps its own, as it did before, for an app that uses
+   * the package itself.
    *
    * Only a root with the optimizer staged gets the binaries: the image
    * optimizer brings it into `default`, which serves every `/_next/image`, and
@@ -816,13 +817,20 @@ export class NextjsBuild extends Construct {
     projectDir: string,
     targets: ImageOptimizerTargets,
   ) {
-    const staged = this.removeHostBinaries(root.path, projectDir);
+    const worker = `${SAFE_IMAGE_OPTIMIZATION_BINARIES.prefix}${targets.safeImageOptimization}`;
+    const staged = this.removeHostBinaries(
+      root.path,
+      projectDir,
+      targets.installSafeImageOptimization
+        ? []
+        : [`${SAFE_IMAGE_OPTIMIZATION_BINARIES.scope}/${worker}`],
+    );
     const isDefault = root.name === DEFAULT_FUNCTION_GROUP;
 
     if (staged.sharp) {
       this.installPlatformPackages(
-        platformBinaryDir(root.path, SHARP_BINARIES.scope),
-        SHARP_BINARIES.scope,
+        root.path,
+        SHARP_BINARIES,
         this.getSharpBinaryPackages(staged.sharp, targets.sharp),
       );
     } else if (isDefault) {
@@ -831,17 +839,20 @@ export class NextjsBuild extends Construct {
       );
     }
 
-    if (!targets.safeImageOptimization) {
+    if (!targets.installSafeImageOptimization) {
       return;
     }
     if (staged.safeImageOptimization) {
+      // No fallback version: the worker exits on a version mismatch, and a
+      // platform the package doesn't pin has no package to download.
       this.installPlatformPackages(
-        platformBinaryDir(root.path, SAFE_IMAGE_OPTIMIZATION_BINARIES.scope),
-        SAFE_IMAGE_OPTIMIZATION_BINARIES.scope,
+        root.path,
+        SAFE_IMAGE_OPTIMIZATION_BINARIES,
         [
-          safeImageOptimizationWorkerPackage(
+          pinnedPlatformPackage(
             staged.safeImageOptimization,
-            targets.safeImageOptimization,
+            SAFE_IMAGE_OPTIMIZATION_BINARIES,
+            worker,
           ),
         ],
       );
@@ -854,7 +865,7 @@ export class NextjsBuild extends Construct {
 
   /**
    * Recursively find and remove the host's image optimizer binaries: every
-   * package {@link isPlatformBinaryPackage} matches.
+   * package {@link isPlatformBinaryPackage} matches, bar those in `keep`.
    *
    * `root` is walked whole rather than just its `node_modules`: the staged tree
    * is keyed by repo-root-relative path, so in a monorepo the `node_modules`
@@ -864,13 +875,22 @@ export class NextjsBuild extends Construct {
    *
    * @param projectDir the app's directory inside `root`, which `next` is
    * resolved from.
+   * @param keep scoped names (`@next/safe-image-optimization-linux-x64-gnu`) of
+   * platform packages to leave in place, as pnpm's store entries too.
    * @returns the staged JS packages to install binaries for, found in the same
    * walk: a root can be hundreds of megabytes, and each group has one.
    */
   private removeHostBinaries(
     root: string,
     projectDir: string,
+    keep: readonly string[] = [],
   ): StagedImageOptimizers {
+    const kept = (name: string) =>
+      keep.some(
+        (pkg) =>
+          name === pkg.split("/")[1] ||
+          name.startsWith(`${pkg.replace("/", "+")}@`),
+      );
     const sharpCandidates: string[] = [];
     const safeImageOptimizationCandidates: string[] = [];
 
@@ -908,7 +928,12 @@ export class NextjsBuild extends Construct {
           continue;
         }
       }
-      if (!isPlatformBinaryPackage(entry.parentPath, entry.name)) continue;
+      if (
+        !isPlatformBinaryPackage(entry.parentPath, entry.name) ||
+        kept(entry.name)
+      ) {
+        continue;
+      }
       const fullPath = join(entry.parentPath, entry.name);
       if (entry.isSymbolicLink()) {
         symlinks.push(fullPath);
@@ -933,10 +958,12 @@ export class NextjsBuild extends Construct {
       sharp: pickStagedPackage(
         sharpCandidates,
         resolveFromNext(projectDir, "sharp"),
+        "sharp",
       ),
       safeImageOptimization: pickStagedPackage(
         safeImageOptimizationCandidates,
         resolveFromNext(projectDir, SAFE_IMAGE_OPTIMIZATION),
+        SAFE_IMAGE_OPTIMIZATION,
       ),
     };
   }
@@ -955,43 +982,29 @@ export class NextjsBuild extends Construct {
     sharpSource: string,
     platform: string,
   ): { name: string; version: string }[] {
-    // Only for a binary the staged `sharp` does not pin.
-    const fallback = [
+    // The fallbacks are only for a binary the staged `sharp` does not pin.
+    return [
       { name: `sharp-libvips-${platform}`, version: "1.2.4" },
       { name: `sharp-${platform}`, version: "0.34.5" },
-    ];
-
-    const manifest = JSON.parse(
-      readFileSync(join(sharpSource, "package.json"), "utf-8"),
+    ].map(({ name, version }) =>
+      pinnedPlatformPackage(sharpSource, SHARP_BINARIES, name, version),
     );
-    const optionalDependencies: Record<string, string> =
-      manifest.optionalDependencies ?? {};
-
-    return fallback.map((pkg) => {
-      const version = optionalDependencies[`@img/${pkg.name}`];
-      if (!version) {
-        console.warn(
-          `${LOG_PREFIX} sharp@${manifest.version} does not pin "@img/${pkg.name}"; falling back to ${pkg.version}.`,
-        );
-        return pkg;
-      }
-      return { name: pkg.name, version };
-    });
   }
 
   /**
    * Download (with caching) and extract platform-specific binary packages of
-   * `scope` into `scopeDir`.
+   * `binaries`' scope into {@link platformBinaryDir}.
    *
    * The cache directory keeps its `sharp` name so caches from earlier releases
    * stay warm. Names don't collide across scopes: `sharp-…` and
    * `safe-image-optimization-…`.
    */
   private installPlatformPackages(
-    scopeDir: string,
-    scope: string,
+    root: string,
+    { scope }: PlatformBinaries,
     packages: { name: string; version: string }[],
   ): void {
+    const scopeDir = platformBinaryDir(root, scope);
     const cacheDir = join(tmpdir(), "cdk-nextjs-sharp-cache");
     mkdirSync(cacheDir, { recursive: true });
 
@@ -1111,6 +1124,12 @@ function sortedGroupSpecs(
 interface PlatformBinaries {
   readonly scope: string;
   readonly prefix: string;
+  /**
+   * A name part that marks a package of the family as platform-independent,
+   * so it's left staged: `@next/safe-image-optimization-wasm32` and the other
+   * `-wasm` packages are its wasm backend's fallback, not a native worker.
+   */
+  readonly portable?: string;
 }
 
 /** `sharp`'s `@img/sharp-<platform>` and `@img/sharp-libvips-<platform>`. */
@@ -1126,6 +1145,7 @@ const SAFE_IMAGE_OPTIMIZATION = "@next/safe-image-optimization";
 const SAFE_IMAGE_OPTIMIZATION_BINARIES: PlatformBinaries = {
   scope: "@next",
   prefix: "safe-image-optimization-",
+  portable: "wasm",
 };
 
 /**
@@ -1135,8 +1155,9 @@ const SAFE_IMAGE_OPTIMIZATION_BINARIES: PlatformBinaries = {
  */
 interface ImageOptimizerTargets {
   readonly sharp: string;
-  /** Unset when `experimental.imgOptSafeMode` is off, so none is installed. */
-  readonly safeImageOptimization?: string;
+  readonly safeImageOptimization: string;
+  /** `experimental.imgOptSafeMode`, the only time Next.js loads the worker. */
+  readonly installSafeImageOptimization: boolean;
 }
 
 /** The staged JS packages whose binaries are installed for the target. */
@@ -1158,39 +1179,47 @@ interface StagedImageOptimizers {
 export function safeImageOptimizationEnabled(experimental: unknown): boolean {
   const mode = (experimental as { imgOptSafeMode?: unknown } | null)
     ?.imgOptSafeMode;
+  // Truthiness, as Next.js tests it.
   if (typeof mode === "object" && mode !== null) {
-    return (mode as { nextImage?: unknown }).nextImage === true;
+    return !!(mode as { nextImage?: unknown }).nextImage;
   }
-  return mode === true;
+  return !!mode;
 }
 
 /**
- * The `@next/safe-image-optimization-<platform>` package to install next to the
- * staged `@next/safe-image-optimization` in `source`.
+ * The platform package `name` of `binaries` to install next to the staged JS
+ * package in `source`, at the version that package pins in
+ * `optionalDependencies`. The binary has to match it: `sharp` checks the
+ * libvips version at load, and `@next/safe-image-optimization`'s worker exits
+ * on a version mismatch.
  *
- * Its version must be the one the JS package pins in `optionalDependencies`:
- * the worker exits with a version mismatch otherwise. The packages are
- * published in lockstep, so the JS package's own version is the fallback.
+ * Without a pin, `fallbackVersion` is used with a warning, and with none of
+ * that either, this throws: an unpinned platform usually has no package to
+ * download, and a curl 404 later wouldn't say which.
  */
-export function safeImageOptimizationWorkerPackage(
+export function pinnedPlatformPackage(
   source: string,
-  platform: string,
+  binaries: PlatformBinaries,
+  name: string,
+  fallbackVersion?: string,
 ): { name: string; version: string } {
   const manifest = JSON.parse(
     readFileSync(join(source, "package.json"), "utf-8"),
   );
-  const name = `${SAFE_IMAGE_OPTIMIZATION_BINARIES.prefix}${platform}`;
-  const version: string | undefined =
-    manifest.optionalDependencies?.[
-      `${SAFE_IMAGE_OPTIMIZATION_BINARIES.scope}/${name}`
-    ];
-  if (!version) {
-    console.warn(
-      `${LOG_PREFIX} ${SAFE_IMAGE_OPTIMIZATION}@${manifest.version} does not pin "${SAFE_IMAGE_OPTIMIZATION_BINARIES.scope}/${name}"; falling back to ${manifest.version}.`,
-    );
-    return { name, version: manifest.version };
+  const pkg = `${binaries.scope}/${name}`;
+  const version: string | undefined = manifest.optionalDependencies?.[pkg];
+  if (version) {
+    return { name, version };
   }
-  return { name, version };
+  if (!fallbackVersion) {
+    throw new Error(
+      `${LOG_PREFIX} ${manifest.name}@${manifest.version} does not pin "${pkg}", so there is no version of it to install for the deployment target.`,
+    );
+  }
+  console.warn(
+    `${LOG_PREFIX} ${manifest.name}@${manifest.version} does not pin "${pkg}"; falling back to ${fallbackVersion}.`,
+  );
+  return { name, version: fallbackVersion };
 }
 
 /**
@@ -1210,6 +1239,7 @@ export function safeImageOptimizationWorkerPackage(
 export function pickStagedPackage(
   candidates: string[],
   resolved?: string,
+  label = "package",
 ): string | undefined {
   const used =
     resolved &&
@@ -1221,7 +1251,9 @@ export function pickStagedPackage(
   }
   candidates.sort((a, b) => a.length - b.length || a.localeCompare(b));
   if (candidates.length > 1) {
-    debug(`${LOG_PREFIX} Multiple staged copies; using ${candidates[0]}`);
+    debug(
+      `${LOG_PREFIX} Multiple staged "${label}" copies; using ${candidates[0]}`,
+    );
   }
   return candidates[0];
 }
@@ -1280,7 +1312,8 @@ function isSafeImageOptimizationPackage(
  *   also what the `@img` links point at (`sharp-libvips-…` matches the same way)
  *
  * and the same for `@next/safe-image-optimization-…`, whose trailing `-` keeps
- * the JS package `@next/safe-image-optimization` itself out.
+ * the JS package `@next/safe-image-optimization` itself out, as its `portable`
+ * name part keeps out its `-wasm` fallbacks.
  *
  * The `node_modules` segment is required as well, so an app directory that
  * happens to be called `@img` or `.pnpm` is still left alone.
@@ -1292,9 +1325,10 @@ export function isPlatformBinaryPackage(
   const segments = parentPath.split(sep);
   const parent = segments[segments.length - 1];
   const scoped = [SHARP_BINARIES, SAFE_IMAGE_OPTIMIZATION_BINARIES].some(
-    ({ scope, prefix }) =>
-      (parent === scope && name.startsWith(prefix)) ||
-      (parent === ".pnpm" && name.startsWith(`${scope}+${prefix}`)),
+    ({ scope, prefix, portable }) =>
+      ((parent === scope && name.startsWith(prefix)) ||
+        (parent === ".pnpm" && name.startsWith(`${scope}+${prefix}`))) &&
+      !(portable && name.includes(portable)),
   );
   return scoped && segments.includes("node_modules");
 }
@@ -1350,7 +1384,13 @@ const MACH_O_FAT_MAGIC = 0xcafebabe;
  */
 export function nativeBinaryPlatform(file: string): string | undefined {
   const header = Buffer.alloc(64);
-  const fd = openSync(file, "r");
+  let fd: number;
+  try {
+    fd = openSync(file, "r");
+  } catch {
+    // Unreadable (an execute-only mode, say): nothing synth can check.
+    return undefined;
+  }
   let pe: Buffer | undefined;
   try {
     readSync(fd, header, 0, header.length, 0);

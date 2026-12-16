@@ -30,8 +30,8 @@ import {
   pickStagedPackage,
   platformBinaryDir,
   resolveFromNext,
+  pinnedPlatformPackage,
   safeImageOptimizationEnabled,
-  safeImageOptimizationWorkerPackage,
   storedSize,
   writePublicFileList,
 } from "./nextjs-build";
@@ -171,6 +171,10 @@ describe("isPlatformBinaryPackage", () => {
     ["node_modules/@next", "env", false],
     ["node_modules/@next", "swc-darwin-arm64", false],
     ["apps/web/@next", "safe-image-optimization-darwin-arm64", false],
+    // Its wasm backend's packages, which run anywhere.
+    ["node_modules/@next", "safe-image-optimization-wasm32", false],
+    ["node_modules/@next", "safe-image-optimization-freebsd-wasm", false],
+    ["node_modules/.pnpm", "@next+safe-image-optimization-wasm32@0.0.5", false],
   ])("%s/%s is %s", (parent, name, expected) => {
     expect(isPlatformBinaryPackage(join(dir, parent), name)).toBe(expected);
   });
@@ -260,9 +264,20 @@ describe("Sharp staging for the deployment target", () => {
     stageImageOptimizersForTarget(
       root: { name: string; path: string },
       projectDir: string,
-      targets: { sharp: string; safeImageOptimization?: string },
+      targets: {
+        sharp: string;
+        safeImageOptimization: string;
+        installSafeImageOptimization: boolean;
+      },
     ): void;
   };
+
+  /** Targets with `imgOptSafeMode` off, for a Functions arm64 root. */
+  const sharpOnly = (sharp: string) => ({
+    sharp,
+    safeImageOptimization: "linux-arm64-gnu",
+    installSafeImageOptimization: false,
+  });
 
   /** A staged pnpm `sharp` that pins test-version binaries for `platform`. */
   function stagePinnedSharp(root: string, platform: string) {
@@ -348,7 +363,7 @@ describe("Sharp staging for the deployment target", () => {
       build.stageImageOptimizersForTarget(
         { name: "default", path: root },
         join(root, "apps/web"),
-        { sharp: platform },
+        sharpOnly(platform),
       );
 
       expect(readdirSync(imgDir(root)).sort()).toEqual(
@@ -381,7 +396,7 @@ describe("Sharp staging for the deployment target", () => {
     build.stageImageOptimizersForTarget(
       { name: "default", path: root },
       join(root, "apps/web"),
-      { sharp: "linux-arm64" },
+      sharpOnly("linux-arm64"),
     );
     expect(existsSync(imgDir(root))).toBe(false);
     expect(warn).toHaveBeenCalledWith(
@@ -402,7 +417,7 @@ describe("Sharp staging for the deployment target", () => {
      * in the store, the host's worker package in its own store entry, linked
      * beside it, and `next`'s link to the JS package.
      */
-    function stagePnpmSafeImageOptimization(root: string) {
+    function stagePnpmSafeImageOptimization(root: string, hostPlatform = host) {
       const store = join(root, jsPackage);
       write(
         join(store, "package.json"),
@@ -411,7 +426,7 @@ describe("Sharp staging for the deployment target", () => {
           version: "0.0.5",
           main: "index.js",
           optionalDependencies: {
-            [`@next/safe-image-optimization-${host}`]: "0.0.5",
+            [`@next/safe-image-optimization-${hostPlatform}`]: "0.0.5",
             [`@next/${worker}`]: VERSION,
           },
         }),
@@ -420,7 +435,7 @@ describe("Sharp staging for the deployment target", () => {
         join(store, "index.js"),
         `module.exports = require("@next/${worker}");`,
       );
-      const hostPackage = `safe-image-optimization-${host}`;
+      const hostPackage = `safe-image-optimization-${hostPlatform}`;
       const hostStore = join(
         root,
         `node_modules/.pnpm/@next+${hostPackage}@0.0.5/node_modules/@next/${hostPackage}`,
@@ -428,9 +443,12 @@ describe("Sharp staging for the deployment target", () => {
       write(join(hostStore, "package.json"), "{}");
       const hostWorker = join(
         hostStore,
-        `safe-image-optimization-worker.${host}`,
+        `safe-image-optimization-worker.${hostPlatform}`,
       );
-      writeAddon(hostWorker, "darwin");
+      writeAddon(
+        hostWorker,
+        hostPlatform.startsWith("darwin") ? "darwin" : "linux-arm64",
+      );
       chmodSync(hostWorker, 0o755);
       symlinkSync(
         `../../../@next+${hostPackage}@0.0.5/node_modules/@next/${hostPackage}`,
@@ -459,7 +477,7 @@ describe("Sharp staging for the deployment target", () => {
       build.stageImageOptimizersForTarget(
         { name: "default", path: root },
         join(root, "apps/web"),
-        { sharp: "linux-arm64" },
+        sharpOnly("linux-arm64"),
       );
 
       expect(listTree(root).filter((e) => e.name.includes(host))).toEqual([]);
@@ -467,6 +485,56 @@ describe("Sharp staging for the deployment target", () => {
       // The JS package stays: `next` requires it whatever the flag.
       expect(existsSync(join(root, jsPackage, "package.json"))).toBe(true);
       expect(findForeignNativePackages(root, "linux-arm64")).toEqual([]);
+    });
+
+    // Before cdk-nextjs staged this package, a build on the target shipped its
+    // own worker, which an app using the package directly may rely on.
+    it("keeps a worker for the target when the flag is off", () => {
+      const root = join(dir, "staged");
+      stagePinnedSharp(root, "linux-arm64");
+      stagePnpmSafeImageOptimization(root, "linux-arm64-gnu");
+
+      build.stageImageOptimizersForTarget(
+        { name: "default", path: root },
+        join(root, "apps/web"),
+        sharpOnly("linux-arm64"),
+      );
+
+      expect(
+        listTree(root)
+          .filter((e) => e.name.includes("linux-arm64-gnu"))
+          .map((e) => e.name)
+          .sort(),
+      ).toEqual([
+        "@next+safe-image-optimization-linux-arm64-gnu@0.0.5",
+        "safe-image-optimization-linux-arm64-gnu",
+        "safe-image-optimization-linux-arm64-gnu",
+        "safe-image-optimization-worker.linux-arm64-gnu",
+      ]);
+      expect(existsSync(nextDir(root))).toBe(false);
+    });
+
+    it("leaves the wasm backend's packages staged", () => {
+      const root = join(dir, "staged");
+      stagePinnedSharp(root, "linux-arm64");
+      stagePnpmSafeImageOptimization(root);
+      const wasm = join(
+        root,
+        "node_modules/@next/safe-image-optimization-wasm32",
+      );
+      write(join(wasm, "package.json"), "{}");
+
+      build.stageImageOptimizersForTarget(
+        { name: "default", path: root },
+        join(root, "apps/web"),
+        {
+          sharp: "linux-arm64",
+          safeImageOptimization: target,
+          installSafeImageOptimization: true,
+        },
+      );
+
+      expect(existsSync(join(wasm, "package.json"))).toBe(true);
     });
 
     it("installs the pinned target worker where the store copy loads it", () => {
@@ -477,7 +545,11 @@ describe("Sharp staging for the deployment target", () => {
       build.stageImageOptimizersForTarget(
         { name: "default", path: root },
         join(root, "apps/web"),
-        { sharp: "linux-arm64", safeImageOptimization: target },
+        {
+          sharp: "linux-arm64",
+          safeImageOptimization: target,
+          installSafeImageOptimization: true,
+        },
       );
 
       expect(readdirSync(nextDir(root))).toEqual([worker]);
@@ -501,7 +573,11 @@ describe("Sharp staging for the deployment target", () => {
         build.stageImageOptimizersForTarget(
           { name, path: join(dir, "staged") },
           join(dir, "staged/apps/web"),
-          { sharp: "linux-arm64", safeImageOptimization: target },
+          {
+            sharp: "linux-arm64",
+            safeImageOptimization: target,
+            installSafeImageOptimization: true,
+          },
         );
       }
       expect(warn).toHaveBeenCalledTimes(1);
@@ -519,7 +595,7 @@ describe("Sharp staging for the deployment target", () => {
       build.stageImageOptimizersForTarget(
         { name, path: join(dir, "staged") },
         join(dir, "staged/apps/web"),
-        { sharp: platform },
+        sharpOnly(platform),
       );
 
     // Only `default` serves `/_next/image`, so a group without sharp is normal.
@@ -558,6 +634,8 @@ describe("safeImageOptimizationEnabled", () => {
     [{ imgOptSafeMode: { nextImage: false } }, false],
     [{ imgOptSafeMode: {} }, false],
     [{ imgOptSafeMode: true }, true],
+    // Truthy, which is how Next.js tests it.
+    [{ imgOptSafeMode: { nextImage: 1 } }, true],
     [{ imgOptSafeMode: false }, false],
     // Next.js 16.4, which has no such flag.
     [{}, false],
@@ -568,32 +646,44 @@ describe("safeImageOptimizationEnabled", () => {
   });
 });
 
-describe("safeImageOptimizationWorkerPackage", () => {
-  it("uses the version the JS package pins", () => {
+describe("pinnedPlatformPackage", () => {
+  const nsio = { scope: "@next", prefix: "safe-image-optimization-" };
+  const name = "safe-image-optimization-linux-x64-musl";
+  const manifest = (optionalDependencies?: Record<string, string>) =>
     write(
       join(dir, "package.json"),
       JSON.stringify({
+        name: "@next/safe-image-optimization",
         version: "0.0.5",
-        optionalDependencies: {
-          "@next/safe-image-optimization-linux-x64-musl": "0.0.6",
-        },
+        optionalDependencies,
       }),
     );
-    expect(safeImageOptimizationWorkerPackage(dir, "linux-x64-musl")).toEqual({
-      name: "safe-image-optimization-linux-x64-musl",
+
+  it("uses the version the JS package pins", () => {
+    manifest({ [`@next/${name}`]: "0.0.6" });
+    expect(pinnedPlatformPackage(dir, nsio, name)).toEqual({
+      name,
       version: "0.0.6",
     });
   });
 
-  it("falls back to the JS package's own version, with a warning", () => {
-    write(join(dir, "package.json"), JSON.stringify({ version: "0.0.5" }));
+  it("falls back to the given version, with a warning", () => {
+    manifest();
     const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
-    expect(safeImageOptimizationWorkerPackage(dir, "linux-x64-gnu")).toEqual({
-      name: "safe-image-optimization-linux-x64-gnu",
-      version: "0.0.5",
+    expect(pinnedPlatformPackage(dir, nsio, name, "0.0.4")).toEqual({
+      name,
+      version: "0.0.4",
     });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("does not pin"));
     warn.mockRestore();
+  });
+
+  // Rather than a bare curl 404 for a package that doesn't exist.
+  it("throws, naming the package, with no pin and no fallback", () => {
+    manifest({});
+    expect(() => pinnedPlatformPackage(dir, nsio, name)).toThrow(
+      `does not pin "@next/${name}"`,
+    );
   });
 });
 
@@ -672,6 +762,18 @@ describe("nativeBinaryPlatform", () => {
     expect(nativeBinaryPlatform(join(dir, "a.exe"))).toBe("win32");
     write(join(dir, "notes"), "MZ is not a binary, however long this is.");
     expect(nativeBinaryPlatform(join(dir, "notes"))).toBeUndefined();
+  });
+
+  it("returns undefined for a file it can't read", () => {
+    // root reads whatever the mode says.
+    if (process.getuid?.() === 0) return;
+    writeAddon(join(dir, "worker"), "darwin");
+    chmodSync(join(dir, "worker"), 0o111);
+    try {
+      expect(nativeBinaryPlatform(join(dir, "worker"))).toBeUndefined();
+    } finally {
+      chmodSync(join(dir, "worker"), 0o644);
+    }
   });
 
   it("tells a universal Mach-O from a Java class file", () => {
