@@ -459,10 +459,11 @@ describe("RuntimeImageOptimizer sources", () => {
     ["a 404 error page", 404, "text/html", "<h1>Not Found</h1>", 404],
     ["a 500", 500, "image/png", "error-png", 500],
     ["a redirect, which is not followed", 307, "text/plain", "/elsewhere", 500],
+    ["a response with no status", 0, "image/png", "never-sent", 500],
   ])(
     "answers %s as next start does",
     async (_name, statusCode, contentType, body, expected) => {
-      // The 500s are logged, as the optimizer logs every 5xx.
+      // Logged with the source and the route's status, as `next start` does.
       const error = jest.spyOn(console, "error").mockImplementation(() => {});
       try {
         const fetchInternal = jest.fn(async () => ({
@@ -481,6 +482,11 @@ describe("RuntimeImageOptimizer sources", () => {
         const second = await request("/api/avatar?id=gone", { via });
         expect(second.head.statusCode).toBe(expected);
         expect(fetchInternal).toHaveBeenCalledTimes(2);
+        expect(error).toHaveBeenCalledWith(
+          "Internal image response failed for",
+          "/api/avatar?id=gone",
+          statusCode,
+        );
         expect(imageOptimizer).not.toHaveBeenCalled();
       } finally {
         error.mockRestore();
