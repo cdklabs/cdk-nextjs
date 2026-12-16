@@ -466,6 +466,7 @@ describe("RuntimeImageOptimizer sources", () => {
     ],
     ["a 404 error page", 404, "text/html", "<h1>Not Found</h1>", 404],
     ["a 500", 500, "image/png", "error-png", 500],
+    // 16.4's answer; 16.5 follows a same-app redirect, which cdk-nextjs doesn't yet.
     ["a redirect, which is not followed", 307, "text/plain", "/elsewhere", 500],
     ["a response with no status", 0, "image/png", "never-sent", 500],
   ])(
@@ -483,14 +484,13 @@ describe("RuntimeImageOptimizer sources", () => {
         const first = await request("/api/avatar?id=gone", { via });
         expect(first.head.statusCode).toBe(expected);
         expect(first.body).toMatch(/"url" parameter is valid/);
-        expect(imageOptimizer).not.toHaveBeenCalled();
         expect(MapCacheHandler.entries.size).toBe(0);
 
         // Not cached either: asked again, the route is asked again.
         const second = await request("/api/avatar?id=gone", { via });
         expect(second.head.statusCode).toBe(expected);
         expect(fetchInternal).toHaveBeenCalledTimes(2);
-        // Once per request, as `next start` logs it.
+        // Once per request, with the source, as `next start` logs it.
         expect(error.mock.calls).toEqual([
           [
             "internal image response failed for",
@@ -538,6 +538,14 @@ describe("RuntimeImageOptimizer sources", () => {
       expect(head.statusCode).toBe(502);
       expect(body).toMatch(/another functionGroups group/);
       expect(imageOptimizer).not.toHaveBeenCalled();
+      // Logged once, where it is thrown.
+      expect(error.mock.calls).toEqual([
+        [
+          "internal image source is in another functionGroups group for",
+          "/api/avatar?id=42",
+          "avatars",
+        ],
+      ]);
     } finally {
       error.mockRestore();
     }

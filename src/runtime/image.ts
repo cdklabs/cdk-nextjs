@@ -286,7 +286,9 @@ export class RuntimeImageOptimizer {
       );
     } catch (error) {
       const { statusCode, message } = resolveErrorResponse(error, ImageError);
-      if (statusCode >= 500 && !loggedSourceErrors.has(error as object)) {
+      // An `ImageError` was logged, with its source, where it was thrown, and
+      // `next start` logs it no further.
+      if (statusCode >= 500 && !(error instanceof ImageError)) {
         console.error("Image optimization failed:", error);
       }
       sendText(res, statusCode, message);
@@ -357,6 +359,11 @@ export class RuntimeImageOptimizer {
     if (response.otherGroup !== undefined) {
       // A deployment problem, not a bad `url`: leave the route in the default
       // group, or serve the image as a file (public/ or a static import).
+      console.error(
+        "internal image source is in another functionGroups group for",
+        href,
+        response.otherGroup,
+      );
       throw new optimizer.ImageError(
         502,
         '"url" parameter is valid but its source is a route in another ' +
@@ -364,19 +371,17 @@ export class RuntimeImageOptimizer {
           "optimizer cannot fetch",
       );
     }
-    // Each logged as `next start` logs it, with the source, and once: the
-    // handler's own 5xx log skips these.
-    const reject = (status: number, ...log: unknown[]) => {
+    // Logged as `next start` logs it, with the source; the handler doesn't
+    // log an `ImageError` again.
+    const loggedError = (status: number, ...log: unknown[]) => {
       console.error(...log);
-      const error = new optimizer.ImageError(
+      return new optimizer.ImageError(
         status,
         '"url" parameter is valid but internal response is invalid',
       );
-      loggedSourceErrors.add(error);
-      return error;
     };
     if (response.tooLarge) {
-      throw reject(
+      throw loggedError(
         413,
         "internal image response exceeded maximum size for",
         href,
@@ -389,7 +394,7 @@ export class RuntimeImageOptimizer {
     // not followed here (16.5 follows a same-app one).
     const { statusCode } = response;
     if (!statusCode || statusCode < 200 || statusCode > 299) {
-      throw reject(
+      throw loggedError(
         statusCode,
         "internal image response failed for",
         href,
@@ -397,7 +402,7 @@ export class RuntimeImageOptimizer {
       );
     }
     if (response.body.length === 0) {
-      throw reject(400, "internal image response is empty for", href);
+      throw loggedError(400, "internal image response is empty for", href);
     }
     return {
       buffer: response.body,
@@ -410,12 +415,6 @@ export class RuntimeImageOptimizer {
     };
   }
 }
-
-/**
- * Errors `fetchLocal` has already logged, with their source, so the handler
- * doesn't log them a second time.
- */
-const loggedSourceErrors = new WeakSet<object>();
 
 /**
  * `CachedRouteKind.IMAGE`, which is also `RouteKind.IMAGE`. Restated: the enum is
