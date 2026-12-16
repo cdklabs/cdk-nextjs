@@ -661,6 +661,17 @@ describe("RuntimeImageOptimizer internal redirects", () => {
     expect(imageOptimizer).not.toHaveBeenCalled();
   });
 
+  // `decodeURIComponent` throws on it, which `fetchInternalImage` answers so.
+  it("answers 500 for a target with a malformed escape", async () => {
+    const { head, body } = await request("/api/avatar/42", {
+      via: viaRoutes(jest.fn().mockResolvedValueOnce(redirectTo("/%E0%A4%A"))),
+    });
+    expect(head.statusCode).toBe(500);
+    expect(body).toBe(
+      '"url" parameter is valid but upstream response is invalid',
+    );
+  });
+
   // Next.js 16.4 has no redirect branch: the redirect's body goes to the
   // optimizer, which (unmocked) rejects it as not an image.
   it("does not follow a redirect for a next before 16.5", async () => {

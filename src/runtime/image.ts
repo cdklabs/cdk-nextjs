@@ -132,13 +132,8 @@ export class RuntimeImageOptimizer {
     this.loaded ??= loadImageRuntime(this.options);
     const { next, nextConfig } = this.loaded;
     const imagesConfig = nextConfig.images;
-    const {
-      ImageError,
-      ImageOptimizerCache,
-      fetchExternalImage,
-      imageOptimizer,
-      sendResponse,
-    } = next.optimizer;
+    const { ImageError, ImageOptimizerCache, imageOptimizer, sendResponse } =
+      next.optimizer;
 
     try {
       const params = ImageOptimizerCache.validateParams(
@@ -155,20 +150,13 @@ export class RuntimeImageOptimizer {
 
       const { href, isAbsolute } = params;
       const optimize = async (previousCacheEntry?: PreviousImageEntry) => {
-        const upstream = isAbsolute
-          ? await fetchExternalImage(
-              href,
-              imagesConfig.dangerouslyAllowLocalIP,
-              imagesConfig.maximumResponseBody,
-              imagesConfig.maximumRedirects,
-            )
-          : await this.fetchLocal(
-              req,
-              href,
-              nextConfig,
-              next.optimizer,
-              imagesConfig.maximumRedirects,
-            );
+        const upstream = await this.fetchSource(
+          req,
+          { href, isAbsolute },
+          nextConfig,
+          next.optimizer,
+          imagesConfig.maximumRedirects,
+        );
 
         const optimized = await imageOptimizer(
           upstream,
@@ -308,6 +296,30 @@ export class RuntimeImageOptimizer {
   }
 
   /**
+   * The source image: a remote one from its origin, through `fetchExternalImage`
+   * with its `remotePatterns` already checked, else a local one
+   * ({@link fetchLocal}). `count` is the redirects it may still follow.
+   */
+  private fetchSource(
+    req: ShimIncomingMessage,
+    source: { readonly href: string; readonly isAbsolute: boolean },
+    nextConfig: ReturnType<typeof loadImageRuntime>["nextConfig"],
+    optimizer: NextImageModules["optimizer"],
+    count: number,
+  ): ReturnType<NextImageModules["optimizer"]["fetchExternalImage"]> {
+    if (!source.isAbsolute) {
+      return this.fetchLocal(req, source.href, nextConfig, optimizer, count);
+    }
+    const { dangerouslyAllowLocalIP, maximumResponseBody } = nextConfig.images;
+    return optimizer.fetchExternalImage(
+      source.href,
+      dangerouslyAllowLocalIP,
+      maximumResponseBody,
+      count,
+    );
+  }
+
+  /**
    * A local source: the S3 file, else the app's routes. From Next.js 16.5 a
    * route's redirect is followed as `fetchInternalImage` follows it, `count`
    * hops at most: a relative target back through here (so S3 first, as `next
@@ -322,8 +334,7 @@ export class RuntimeImageOptimizer {
     count: number,
   ): ReturnType<NextImageModules["optimizer"]["fetchExternalImage"]> {
     const { bucket, fetchInternal } = this.options;
-    const imagesConfig = nextConfig.images;
-    const { maximumResponseBody } = imagesConfig;
+    const { maximumResponseBody } = nextConfig.images;
     // No bucket when the sources are on disk (`NextjsRegionalContainers`), and
     // the routes serve those as they serve anything S3 has no file for.
     if (bucket) {
@@ -381,32 +392,29 @@ export class RuntimeImageOptimizer {
       location &&
       URL.canParse(location, INTERNAL_IMAGE_BASE_URL)
     ) {
+      // Logged by `handle`, as every 5xx is.
       if (count === 0) {
-        console.error("internal image response had too many redirects", href);
         throw new optimizer.ImageError(
           508,
           '"url" parameter is valid but internal response is invalid',
         );
       }
-      const target = validateRedirectLocation(location);
+      let target: ReturnType<typeof validateRedirectLocation>;
+      try {
+        target = validateRedirectLocation(location);
+      } catch (error) {
+        // A malformed escape (`/%E0`), which `decodeURIComponent` throws on:
+        // `fetchInternalImage`'s catch answers it as this 500.
+        if (!(error instanceof URIError)) throw error;
+        throw new optimizer.ImageError(
+          500,
+          '"url" parameter is valid but upstream response is invalid',
+        );
+      }
       if ("errorMessage" in target) {
         throw new optimizer.ImageError(400, target.errorMessage);
       }
-      if (!target.isAbsolute) {
-        return this.fetchLocal(
-          req,
-          target.href,
-          nextConfig,
-          optimizer,
-          count - 1,
-        );
-      }
-      return optimizer.fetchExternalImage(
-        target.href,
-        imagesConfig.dangerouslyAllowLocalIP,
-        maximumResponseBody,
-        count - 1,
-      );
+      return this.fetchSource(req, target, nextConfig, optimizer, count - 1);
     }
     if (!response.statusCode || response.body.length === 0) {
       throw new optimizer.ImageError(
