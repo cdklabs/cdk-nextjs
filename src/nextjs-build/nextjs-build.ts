@@ -800,12 +800,12 @@ export class NextjsBuild extends Construct {
    * failure internally and returns the unoptimized original with an HTTP 200.
    *
    * `sharp`'s binaries are installed wherever `sharp` is staged.
-   * `@next/safe-image-optimization`'s worker is installed only when
-   * `experimental.imgOptSafeMode` is on: Next.js loads it under that flag
-   * alone, so otherwise it would add a 5 MB executable to every root built off
-   * the target for nothing. With the flag off, only workers for other platforms
-   * are removed: a build on the target keeps its own in each root that staged
-   * it, as it did before, for an app that uses the package itself.
+   * `@next/safe-image-optimization`'s are only ever removed for other
+   * platforms: a build on the target keeps its own worker, which came from the
+   * same install as the JS package, so its version matches. When the root has
+   * none, the target's is installed only if `experimental.imgOptSafeMode` is
+   * on: Next.js loads it under that flag alone, so otherwise it would add a 5 MB
+   * executable to every root built off the target for nothing.
    *
    * Only a root with the optimizer staged gets the binaries: the image
    * optimizer brings it into `default`, which serves every `/_next/image`, and
@@ -818,13 +818,9 @@ export class NextjsBuild extends Construct {
     targets: ImageOptimizerTargets,
   ) {
     const worker = `${SAFE_IMAGE_OPTIMIZATION_BINARIES.prefix}${targets.safeImageOptimization}`;
-    const staged = this.removeHostBinaries(
-      root.path,
-      projectDir,
-      targets.installSafeImageOptimization
-        ? []
-        : [`${SAFE_IMAGE_OPTIMIZATION_BINARIES.scope}/${worker}`],
-    );
+    const staged = this.removeHostBinaries(root.path, projectDir, [
+      `${SAFE_IMAGE_OPTIMIZATION_BINARIES.scope}/${worker}`,
+    ]);
     const isDefault = root.name === DEFAULT_FUNCTION_GROUP;
 
     if (staged.sharp) {
@@ -840,7 +836,7 @@ export class NextjsBuild extends Construct {
       );
     }
 
-    if (!targets.installSafeImageOptimization) {
+    if (!targets.installSafeImageOptimization || staged.kept) {
       return;
     }
     if (staged.safeImageOptimization) {
@@ -881,7 +877,8 @@ export class NextjsBuild extends Construct {
    * @param keep scoped names (`@next/safe-image-optimization-linux-x64-gnu`) of
    * platform packages to leave in place, as pnpm's store entries too.
    * @returns the staged JS packages to install binaries for, found in the same
-   * walk: a root can be hundreds of megabytes, and each group has one.
+   * walk: a root can be hundreds of megabytes, and each group has one; and
+   * whether any package in `keep` was there.
    */
   private removeHostBinaries(
     root: string,
@@ -912,6 +909,7 @@ export class NextjsBuild extends Construct {
     // in whatever next follows them (`sharp` does, when it looks for binaries).
     const symlinks: string[] = [];
     const directories: string[] = [];
+    let keptAny = false;
 
     for (const entry of allEntries) {
       if (entry.isDirectory()) {
@@ -931,10 +929,9 @@ export class NextjsBuild extends Construct {
           continue;
         }
       }
-      if (
-        !isPlatformBinaryPackage(entry.parentPath, entry.name) ||
-        kept(entry.name)
-      ) {
+      if (!isPlatformBinaryPackage(entry.parentPath, entry.name)) continue;
+      if (kept(entry.name)) {
+        keptAny = true;
         continue;
       }
       const fullPath = join(entry.parentPath, entry.name);
@@ -968,6 +965,7 @@ export class NextjsBuild extends Construct {
         resolveFromNext(projectDir, SAFE_IMAGE_OPTIMIZATION),
         SAFE_IMAGE_OPTIMIZATION,
       ),
+      kept: keptAny,
     };
   }
 
@@ -1158,9 +1156,10 @@ const SAFE_IMAGE_OPTIMIZATION_BINARIES: PlatformBinaries = {
 };
 
 /**
- * What each image optimizer's binaries are installed for: the platform, spelled the
- * way its packages spell it: `linux-arm64` / `linuxmusl-arm64` for `sharp`,
- * `linux-arm64-gnu` / `linux-arm64-musl` for `@next/safe-image-optimization`.
+ * What each image optimizer's binaries are staged for. Platforms are spelled
+ * as each one's packages spell them: `linux-arm64` / `linuxmusl-arm64` for
+ * `sharp`, `linux-arm64-gnu` / `linux-arm64-musl` for
+ * `@next/safe-image-optimization`.
  */
 interface ImageOptimizerTargets {
   readonly sharp: string;
@@ -1173,6 +1172,8 @@ interface ImageOptimizerTargets {
 interface StagedImageOptimizers {
   readonly sharp?: string;
   readonly safeImageOptimization?: string;
+  /** Whether a platform package `removeHostBinaries` was told to keep was there. */
+  readonly kept: boolean;
 }
 
 /**
@@ -1224,7 +1225,7 @@ export function pinnedPlatformPackage(
   }
   if (!fallbackVersion) {
     console.warn(
-      `${LOG_PREFIX} ${manifest.name}@${manifest.version} does not pin "${pkg}", so none is installed for the deployment target, and images will not be optimized.`,
+      `${LOG_PREFIX} ${manifest.name}@${manifest.version} does not pin "${pkg}", so none is installed for the deployment target, and its native backend can't run there.`,
     );
     return undefined;
   }

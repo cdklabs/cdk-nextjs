@@ -520,6 +520,78 @@ describe("Sharp staging for the deployment target", () => {
       expect(existsSync(nextDir(root))).toBe(false);
     });
 
+    // A worker built on the target came from the same install as the JS
+    // package, so it's kept rather than replaced, even with the flag on.
+    it("keeps a worker for the target, installing none, when the flag is on", () => {
+      const root = join(dir, "staged");
+      stagePinnedSharp(root, "linux-arm64");
+      stagePnpmSafeImageOptimization(root, "linux-arm64-gnu");
+
+      build.stageImageOptimizersForTarget(
+        { name: "default", path: root },
+        join(root, "apps/web"),
+        {
+          sharp: "linux-arm64",
+          safeImageOptimization: target,
+          installSafeImageOptimization: true,
+        },
+      );
+
+      expect(
+        listTree(root).some(
+          (e) => e.name === "safe-image-optimization-worker.linux-arm64-gnu",
+        ),
+      ).toBe(true);
+      expect(existsSync(nextDir(root))).toBe(false);
+    });
+
+    it("warns and installs nothing for a platform the package doesn't pin", () => {
+      const root = join(dir, "staged");
+      stagePinnedSharp(root, "linux-arm64");
+      stagePnpmSafeImageOptimization(root);
+      const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+
+      build.stageImageOptimizersForTarget(
+        { name: "default", path: root },
+        join(root, "apps/web"),
+        {
+          sharp: "linux-arm64",
+          safeImageOptimization: "linux-riscv64-gnu",
+          installSafeImageOptimization: true,
+        },
+      );
+
+      expect(existsSync(nextDir(root))).toBe(false);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'does not pin "@next/safe-image-optimization-linux-riscv64-gnu"',
+        ),
+      );
+      warn.mockRestore();
+    });
+
+    // `/_next/image` doesn't use sharp under the flag.
+    it("doesn't ask for sharp when the flag is on", () => {
+      const root = join(dir, "staged");
+      stagePnpmSafeImageOptimization(root);
+      const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+
+      build.stageImageOptimizersForTarget(
+        { name: "default", path: root },
+        join(root, "apps/web"),
+        {
+          sharp: "linux-arm64",
+          safeImageOptimization: target,
+          installSafeImageOptimization: true,
+        },
+      );
+
+      expect(warn).not.toHaveBeenCalledWith(
+        expect.stringContaining('"sharp" not found'),
+      );
+      warn.mockRestore();
+    });
+
     it("leaves the wasm backend's packages staged", () => {
       const root = join(dir, "staged");
       stagePinnedSharp(root, "linux-arm64");
