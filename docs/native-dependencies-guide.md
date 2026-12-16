@@ -1,7 +1,9 @@
 # Native Dependencies Guide
 
-`next build` traces native addons (`.node` files) from the machine it runs on.
-cdk-nextjs swaps `sharp` for the platform your app deploys to, but nothing else.
+`next build` traces native code (`.node` addons, and executables a package
+spawns) from the machine it runs on. cdk-nextjs swaps the image optimizers'
+binaries (`sharp`'s, and `@next/safe-image-optimization`'s worker) for the
+platform your app deploys to, but nothing else.
 Any other native dependency built on a Mac, or on an x64 CI runner deploying
 arm64, is staged for the wrong platform and fails with `MODULE_NOT_FOUND` or
 `ERR_DLOPEN_FAILED` on the first request that loads it.
@@ -70,7 +72,7 @@ With `skipBuild: true`, `buildCommand` doesn't run, so run the script yourself
 after your own build.
 
 The warning checks the script's result: `NextjsBuild` runs the check after
-`buildCommand` and after it stages `sharp`. If the script stages nothing, for
+`buildCommand` and after it stages the image optimizers. If the script stages nothing, for
 example because a cdk-nextjs release changed the staged layout, the foreign
 addon stays and synth warns. Run `cdk synth --strict` in CI so that a staging
 miss stops the deploy instead of shipping.

@@ -20,7 +20,7 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, extname, join, relative, sep } from "node:path";
 import { join as joinPosix } from "node:path/posix";
 import { Annotations } from "aws-cdk-lib";
 import { Architecture } from "aws-cdk-lib/aws-lambda";
@@ -385,20 +385,26 @@ export class NextjsBuild extends Construct {
       mkdirSync(join(props.buildDirectory, "public"), { recursive: true });
     }
 
+    // Functions run on the Lambda managed runtime (Amazon Linux 2023, glibc),
+    // for the architecture their Lambda deploys, whatever this machine is;
+    // Containers run on node:26-alpine (musl).
+    const arch = toNodeArchitecture(this.architecture);
+    const targets: ImageOptimizerTargets = {
+      sharp: `${isFunctions ? "linux" : "linuxmusl"}-${arch}`,
+      safeImageOptimization: safeImageOptimizationEnabled(
+        manifest.config.experimental,
+      )
+        ? `linux-${arch}-${isFunctions ? "gnu" : "musl"}`
+        : undefined,
+    };
     for (const root of this.deploymentRoots) {
       this.stageRuntime(root.path, shellFor(props.nextjsType), publicOnDisk);
-      // Functions run on the Lambda managed runtime (Amazon Linux 2023, glibc),
-      // for the architecture their Lambda deploys, whatever this machine is;
-      // Containers run on node:26-alpine (musl).
-      this.stageSharpForTarget(
+      this.stageImageOptimizersForTarget(
         root,
         join(root.path, this.relativeProjectDir),
-        `${isFunctions ? "linux" : "linuxmusl"}-${toNodeArchitecture(this.architecture)}`,
+        targets,
       );
-      this.warnOnForeignNativeBinaries(
-        root,
-        `linux-${toNodeArchitecture(this.architecture)}`,
-      );
+      this.warnOnForeignNativeBinaries(root, `linux-${arch}`);
 
       if (isFunctions) {
         this.assertUnderLambdaLimit(root);
@@ -484,8 +490,9 @@ export class NextjsBuild extends Construct {
   }
 
   /**
-   * `next build` traces native addons from the machine it runs on, and only
-   * `sharp` is swapped for the target. Anything else built for another platform
+   * `next build` traces native code from the machine it runs on, and only the
+   * image optimizers' binaries (`sharp`'s, `@next/safe-image-optimization`'s)
+   * are swapped for the target. Anything else built for another platform
    * fails with MODULE_NOT_FOUND or ERR_DLOPEN_FAILED on the first request that
    * loads it, so say which package at synth. A warning, not an error: some
    * addons are optional (`ws`'s `bufferutil`, `fsevents`) and fall back to JS.
@@ -787,56 +794,85 @@ export class NextjsBuild extends Construct {
   }
 
   /**
-   * Strip whatever platform-specific Sharp binaries `next build`'s output file
-   * tracing staged, since they're the host's (e.g. macOS/glibc) rather than the
-   * deployment target's, then install the target's. Skipping this is silent:
-   * `imageOptimizer` catches the load failure internally and returns the
-   * unoptimized original with an HTTP 200.
+   * Strip the platform-specific binaries of both image optimizers that `next
+   * build`'s output file tracing staged, since they're the host's (e.g.
+   * macOS/glibc) rather than the deployment target's, then install the
+   * target's. Skipping this is silent: `imageOptimizer` catches the load
+   * failure internally and returns the unoptimized original with an HTTP 200.
    *
-   * Only a root with `sharp` staged gets the binaries: the image optimizer
-   * brings it into `default`, which serves every `/_next/image`, and another
-   * group has it only if its own routes use it. So only `default` warns when
-   * it's missing.
+   * `sharp`'s binaries are installed wherever `sharp` is staged.
+   * `@next/safe-image-optimization`'s worker is installed only when
+   * `experimental.imgOptSafeMode` is on (`targets.safeImageOptimization` set):
+   * Next.js loads it under that flag alone, so otherwise it would add a 5 MB
+   * executable to every root for nothing. The host's is removed either way.
+   *
+   * Only a root with the optimizer staged gets the binaries: the image
+   * optimizer brings it into `default`, which serves every `/_next/image`, and
+   * another group has it only if its own routes use it. So only `default` warns
+   * when it's missing.
    */
-  private stageSharpForTarget(
+  private stageImageOptimizersForTarget(
     root: NextjsDeploymentRoot,
     projectDir: string,
-    platform: string,
+    targets: ImageOptimizerTargets,
   ) {
-    const sharpSource = this.removeExistingSharpBinaries(root.path, projectDir);
-    if (!sharpSource) {
-      if (root.name === DEFAULT_FUNCTION_GROUP) {
-        console.warn(
-          `${LOG_PREFIX} "sharp" not found in the staged build output. Add "sharp" as a dependency of your Next.js app to enable image optimization.`,
-        );
-      }
+    const staged = this.removeHostBinaries(root.path, projectDir);
+    const isDefault = root.name === DEFAULT_FUNCTION_GROUP;
+
+    if (staged.sharp) {
+      this.installPlatformPackages(
+        platformBinaryDir(root.path, SHARP_BINARIES.scope),
+        SHARP_BINARIES.scope,
+        this.getSharpBinaryPackages(staged.sharp, targets.sharp),
+      );
+    } else if (isDefault) {
+      console.warn(
+        `${LOG_PREFIX} "sharp" not found in the staged build output. Add "sharp" as a dependency of your Next.js app to enable image optimization.`,
+      );
+    }
+
+    if (!targets.safeImageOptimization) {
       return;
     }
-    this.installSharpPackages(
-      sharpBinaryDir(root.path),
-      this.getSharpBinaryPackages(sharpSource, platform),
-    );
+    if (staged.safeImageOptimization) {
+      this.installPlatformPackages(
+        platformBinaryDir(root.path, SAFE_IMAGE_OPTIMIZATION_BINARIES.scope),
+        SAFE_IMAGE_OPTIMIZATION_BINARIES.scope,
+        [
+          safeImageOptimizationWorkerPackage(
+            staged.safeImageOptimization,
+            targets.safeImageOptimization,
+          ),
+        ],
+      );
+    } else if (isDefault) {
+      console.warn(
+        `${LOG_PREFIX} "experimental.imgOptSafeMode" is on, but "@next/safe-image-optimization" is not in the staged build output, so images will not be optimized. It ships with Next.js 16.5 and later.`,
+      );
+    }
   }
 
   /**
-   * Recursively find and remove existing Sharp platform binaries.
+   * Recursively find and remove the host's image optimizer binaries: every
+   * package {@link isPlatformBinaryPackage} matches.
    *
    * `root` is walked whole rather than just its `node_modules`: the staged tree
    * is keyed by repo-root-relative path, so in a monorepo the `node_modules`
-   * holding `sharp` is several directories down. {@link isSharpBinaryPackage} is
-   * what keeps that from reaching the app's own output — the staged root holds
-   * the compiled `.next` as well as the dependencies.
+   * holding `sharp` is several directories down. {@link isPlatformBinaryPackage}
+   * is what keeps that from reaching the app's own output — the staged root
+   * holds the compiled `.next` as well as the dependencies.
    *
    * @param projectDir the app's directory inside `root`, which `next` is
    * resolved from.
-   * @returns the staged `sharp` JS wrapper to install next to, found in the same
+   * @returns the staged JS packages to install binaries for, found in the same
    * walk: a root can be hundreds of megabytes, and each group has one.
    */
-  private removeExistingSharpBinaries(
+  private removeHostBinaries(
     root: string,
     projectDir: string,
-  ): string | undefined {
+  ): StagedImageOptimizers {
     const sharpCandidates: string[] = [];
+    const safeImageOptimizationCandidates: string[] = [];
 
     // Links are listed, not followed: every link in a staged root points
     // inside it (`stageFiles` copies the ones that don't), so its target is
@@ -855,14 +891,24 @@ export class NextjsBuild extends Construct {
     const directories: string[] = [];
 
     for (const entry of allEntries) {
-      if (entry.isDirectory() && entry.name === "sharp") {
-        const path = join(entry.parentPath, entry.name);
-        if (existsSync(join(path, "package.json"))) {
-          sharpCandidates.push(path);
+      if (entry.isDirectory()) {
+        const candidates = isSafeImageOptimizationPackage(
+          entry.parentPath,
+          entry.name,
+        )
+          ? safeImageOptimizationCandidates
+          : entry.name === "sharp"
+            ? sharpCandidates
+            : undefined;
+        if (candidates) {
+          const path = join(entry.parentPath, entry.name);
+          if (existsSync(join(path, "package.json"))) {
+            candidates.push(path);
+          }
+          continue;
         }
-        continue;
       }
-      if (!isSharpBinaryPackage(entry.parentPath, entry.name)) continue;
+      if (!isPlatformBinaryPackage(entry.parentPath, entry.name)) continue;
       const fullPath = join(entry.parentPath, entry.name);
       if (entry.isSymbolicLink()) {
         symlinks.push(fullPath);
@@ -872,7 +918,7 @@ export class NextjsBuild extends Construct {
     }
 
     debug(
-      `${LOG_PREFIX} Removing ${symlinks.length} Sharp binary symlinks and ${directories.length} directories`,
+      `${LOG_PREFIX} Removing ${symlinks.length} platform binary symlinks and ${directories.length} directories`,
     );
 
     for (const path of symlinks) {
@@ -883,10 +929,16 @@ export class NextjsBuild extends Construct {
       rmSync(path, { recursive: true, force: true });
       debug(`${LOG_PREFIX} Removed: ${path}`);
     }
-    return pickStagedSharpPackage(
-      sharpCandidates,
-      resolveNextSharp(projectDir),
-    );
+    return {
+      sharp: pickStagedPackage(
+        sharpCandidates,
+        resolveFromNext(projectDir, "sharp"),
+      ),
+      safeImageOptimization: pickStagedPackage(
+        safeImageOptimizationCandidates,
+        resolveFromNext(projectDir, SAFE_IMAGE_OPTIMIZATION),
+      ),
+    };
   }
 
   /**
@@ -928,19 +980,24 @@ export class NextjsBuild extends Construct {
   }
 
   /**
-   * Download (with caching) and extract Sharp's platform-specific binary
-   * packages into `imgPath`.
+   * Download (with caching) and extract platform-specific binary packages of
+   * `scope` into `scopeDir`.
+   *
+   * The cache directory keeps its `sharp` name so caches from earlier releases
+   * stay warm. Names don't collide across scopes: `sharp-…` and
+   * `safe-image-optimization-…`.
    */
-  private installSharpPackages(
-    imgPath: string,
+  private installPlatformPackages(
+    scopeDir: string,
+    scope: string,
     packages: { name: string; version: string }[],
   ): void {
     const cacheDir = join(tmpdir(), "cdk-nextjs-sharp-cache");
     mkdirSync(cacheDir, { recursive: true });
 
     for (const pkg of packages) {
-      const targetDir = join(imgPath, pkg.name);
-      const url = `https://registry.npmjs.org/@img/${pkg.name}/-/${pkg.name}-${pkg.version}.tgz`;
+      const targetDir = join(scopeDir, pkg.name);
+      const url = `https://registry.npmjs.org/${scope}/${pkg.name}/-/${pkg.name}-${pkg.version}.tgz`;
 
       // Create a consistent filename based on package name and version
       const cacheFileName = `${pkg.name}-${pkg.version}.tgz`;
@@ -1014,7 +1071,7 @@ export class NextjsBuild extends Construct {
   }
 
   /**
-   * Checks that a cached Sharp binary archive is non-empty. Guards against
+   * Checks that a cached binary archive is non-empty. Guards against
    * a truncated/corrupt download (e.g. from a dropped connection) being
    * reused across synth operations.
    */
@@ -1047,7 +1104,98 @@ function sortedGroupSpecs(
 }
 
 /**
- * Pick the staged `sharp` JS wrapper out of every copy found in the tree.
+ * A family of per-platform binary packages that `next build` traces from the
+ * build host, and that cdk-nextjs swaps for the deployment target's: `<scope>/
+ * <prefix><platform>`.
+ */
+interface PlatformBinaries {
+  readonly scope: string;
+  readonly prefix: string;
+}
+
+/** `sharp`'s `@img/sharp-<platform>` and `@img/sharp-libvips-<platform>`. */
+const SHARP_BINARIES: PlatformBinaries = { scope: "@img", prefix: "sharp-" };
+
+/** The JS package Next.js 16.5+ loads under `experimental.imgOptSafeMode`. */
+const SAFE_IMAGE_OPTIMIZATION = "@next/safe-image-optimization";
+
+/**
+ * `@next/safe-image-optimization-<platform>`, each a worker executable
+ * (`safe-image-optimization-worker.<platform>`) rather than a `.node` addon.
+ */
+const SAFE_IMAGE_OPTIMIZATION_BINARIES: PlatformBinaries = {
+  scope: "@next",
+  prefix: "safe-image-optimization-",
+};
+
+/**
+ * The platform each image optimizer's binaries are installed for, spelled the
+ * way its packages spell it: `linux-arm64` / `linuxmusl-arm64` for `sharp`,
+ * `linux-arm64-gnu` / `linux-arm64-musl` for `@next/safe-image-optimization`.
+ */
+interface ImageOptimizerTargets {
+  readonly sharp: string;
+  /** Unset when `experimental.imgOptSafeMode` is off, so none is installed. */
+  readonly safeImageOptimization?: string;
+}
+
+/** The staged JS packages whose binaries are installed for the target. */
+interface StagedImageOptimizers {
+  readonly sharp?: string;
+  readonly safeImageOptimization?: string;
+}
+
+/**
+ * Whether Next.js optimizes `/_next/image` with `@next/safe-image-optimization`
+ * rather than `sharp`: `experimental.imgOptSafeMode.nextImage`, from the
+ * resolved config the adapter manifest carries.
+ *
+ * Next.js normalizes the user's `boolean | { nextImage? }` to
+ * `{ nextImage: boolean }` (`next/dist/server/config.js`); a bare `true` is
+ * accepted too in case a release stops doing so. On Next.js before 16.5 the key
+ * is absent, so this is `false`.
+ */
+export function safeImageOptimizationEnabled(experimental: unknown): boolean {
+  const mode = (experimental as { imgOptSafeMode?: unknown } | null)
+    ?.imgOptSafeMode;
+  if (typeof mode === "object" && mode !== null) {
+    return (mode as { nextImage?: unknown }).nextImage === true;
+  }
+  return mode === true;
+}
+
+/**
+ * The `@next/safe-image-optimization-<platform>` package to install next to the
+ * staged `@next/safe-image-optimization` in `source`.
+ *
+ * Its version must be the one the JS package pins in `optionalDependencies`:
+ * the worker exits with a version mismatch otherwise. The packages are
+ * published in lockstep, so the JS package's own version is the fallback.
+ */
+export function safeImageOptimizationWorkerPackage(
+  source: string,
+  platform: string,
+): { name: string; version: string } {
+  const manifest = JSON.parse(
+    readFileSync(join(source, "package.json"), "utf-8"),
+  );
+  const name = `${SAFE_IMAGE_OPTIMIZATION_BINARIES.prefix}${platform}`;
+  const version: string | undefined =
+    manifest.optionalDependencies?.[
+      `${SAFE_IMAGE_OPTIMIZATION_BINARIES.scope}/${name}`
+    ];
+  if (!version) {
+    console.warn(
+      `${LOG_PREFIX} ${SAFE_IMAGE_OPTIMIZATION}@${manifest.version} does not pin "${SAFE_IMAGE_OPTIMIZATION_BINARIES.scope}/${name}"; falling back to ${manifest.version}.`,
+    );
+    return { name, version: manifest.version };
+  }
+  return { name, version };
+}
+
+/**
+ * Pick the staged JS package (`sharp`, `@next/safe-image-optimization`) out of
+ * every copy found in the tree.
  *
  * Unlike a standalone build there is no single `node_modules` to look in: the
  * tree mirrors repo-root-relative paths, so the search is by directory name.
@@ -1055,50 +1203,69 @@ function sortedGroupSpecs(
  * An app can have two `sharp` copies at different versions (its own, hoisted,
  * and next's, nested under `next/node_modules`), and every binary goes into the
  * one root `@img`, so the copy pinning them has to be the one `next`'s image
- * optimizer loads: `nextSharp`, when {@link resolveNextSharp} found it. Otherwise
+ * optimizer loads: `resolved`, when {@link resolveFromNext} found it. Otherwise
  * shortest path wins as the closest to a hoisted install, sorted for
  * determinism.
  */
-export function pickStagedSharpPackage(
+export function pickStagedPackage(
   candidates: string[],
-  nextSharp?: string,
+  resolved?: string,
 ): string | undefined {
   const used =
-    nextSharp &&
+    resolved &&
     candidates.find((candidate) =>
-      nextSharp.startsWith(realpathSync(candidate) + sep),
+      resolved.startsWith(realpathSync(candidate) + sep),
     );
   if (used) {
     return used;
   }
   candidates.sort((a, b) => a.length - b.length || a.localeCompare(b));
   if (candidates.length > 1) {
-    debug(
-      `${LOG_PREFIX} Multiple staged "sharp" copies; using ${candidates[0]}`,
-    );
+    debug(`${LOG_PREFIX} Multiple staged copies; using ${candidates[0]}`);
   }
   return candidates[0];
 }
 
 /**
- * The real path of the `sharp` entry point the staged `next` resolves from
+ * The real path of the entry point of `request` (`sharp`,
+ * `@next/safe-image-optimization`) that the staged `next` resolves from
  * `projectDir`, `undefined` when either does not resolve.
  */
-export function resolveNextSharp(projectDir: string): string | undefined {
+export function resolveFromNext(
+  projectDir: string,
+  request: string,
+): string | undefined {
   try {
     // The anchor file needn't exist; `createRequire` only reads its directory.
     const nextPackage = createRequire(
       join(projectDir, "cdk-nextjs-next-resolver.cjs"),
     ).resolve("next/package.json");
-    return createRequire(nextPackage).resolve("sharp");
+    return createRequire(nextPackage).resolve(request);
   } catch {
     return undefined;
   }
 }
 
 /**
- * Whether the entry `name` in `parentPath` is an `@img/sharp-*` platform binary
- * package, or pnpm's store entry for one.
+ * Whether the entry `name` in `parentPath` is the staged
+ * `@next/safe-image-optimization` JS package (not one of its platform
+ * packages, which {@link isPlatformBinaryPackage} matches).
+ */
+function isSafeImageOptimizationPackage(
+  parentPath: string,
+  name: string,
+): boolean {
+  const segments = parentPath.split(sep);
+  return (
+    `${segments[segments.length - 1]}/${name}` === SAFE_IMAGE_OPTIMIZATION &&
+    segments.includes("node_modules")
+  );
+}
+
+/**
+ * Whether the entry `name` in `parentPath` is an image optimizer's platform
+ * binary package (`@img/sharp-*`, `@next/safe-image-optimization-*`), or pnpm's
+ * store entry for one.
  *
  * The name alone is not enough to delete a directory by. A route segment called
  * `sharp-edges` stages `.next/server/app/sharp-edges/`, and removing it left the
@@ -1112,35 +1279,41 @@ export function resolveNextSharp(projectDir: string): string | undefined {
  * - `node_modules/.pnpm/@img+sharp-…@0.35.4`, pnpm's store, whose entries are
  *   also what the `@img` links point at (`sharp-libvips-…` matches the same way)
  *
+ * and the same for `@next/safe-image-optimization-…`, whose trailing `-` keeps
+ * the JS package `@next/safe-image-optimization` itself out.
+ *
  * The `node_modules` segment is required as well, so an app directory that
  * happens to be called `@img` or `.pnpm` is still left alone.
  */
-export function isSharpBinaryPackage(
+export function isPlatformBinaryPackage(
   parentPath: string,
   name: string,
 ): boolean {
   const segments = parentPath.split(sep);
   const parent = segments[segments.length - 1];
-  const scoped =
-    (parent === "@img" && name.startsWith("sharp-")) ||
-    (parent === ".pnpm" && name.startsWith("@img+sharp-"));
+  const scoped = [SHARP_BINARIES, SAFE_IMAGE_OPTIMIZATION_BINARIES].some(
+    ({ scope, prefix }) =>
+      (parent === scope && name.startsWith(prefix)) ||
+      (parent === ".pnpm" && name.startsWith(`${scope}+${prefix}`)),
+  );
   return scoped && segments.includes("node_modules");
 }
 
 /**
- * Where the target's `@img/sharp-*` binaries go: `<root>/node_modules/@img`.
+ * Where the target's binaries of `scope` go: `<root>/node_modules/<scope>`.
  *
- * Not next to the staged `sharp` package. Under pnpm that is
+ * Not next to the staged JS package. Under pnpm that is
  * `node_modules/.pnpm/sharp@x/node_modules/@img`, which only the store copy of
  * `sharp` resolves from: a dereferenced link to `sharp` (a copy at
  * `app/node_modules/sharp`, say) looks for `@img` from its own path and walks
  * up, never into the store. Both the Functions zip (`zipDirectory`) and the
  * Containers `COPY` keep the links, so it is the store copy that loads, and its
  * walk up reaches the root `node_modules` too, so it serves either layout. It
- * is also where main installed them.
+ * is also where main installed them. `@next/safe-image-optimization` `require`s
+ * its platform package by name the same way, so the same holds for `@next`.
  */
-export function sharpBinaryDir(root: string): string {
-  return join(root, "node_modules", "@img");
+export function platformBinaryDir(root: string, scope: string): string {
+  return join(root, "node_modules", scope);
 }
 
 /**
@@ -1166,20 +1339,27 @@ export function listTree(root: string): Dirent[] {
 }
 
 const ELF_MACHINES: Record<number, string> = { 62: "x64", 183: "arm64" };
-const MACH_O_MAGICS = [
-  0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe, 0xcafebabe,
-];
+const MACH_O_MAGICS = [0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe];
+/** A universal Mach-O, which shares its magic with Java's `.class` files. */
+const MACH_O_FAT_MAGIC = 0xcafebabe;
 
 /**
- * The platform a native addon was compiled for, read from its header:
- * `linux-<arch>`, `darwin` or `win32`, or `undefined` for a file that is none
- * of those.
+ * The platform a native binary (a `.node` addon or an executable) was compiled
+ * for, read from its header: `linux-<arch>`, `darwin` or `win32`, or
+ * `undefined` for a file that is none of those.
  */
 export function nativeBinaryPlatform(file: string): string | undefined {
-  const header = Buffer.alloc(20);
+  const header = Buffer.alloc(64);
   const fd = openSync(file, "r");
+  let pe: Buffer | undefined;
   try {
     readSync(fd, header, 0, header.length, 0);
+    if (header.toString("latin1", 0, 2) === "MZ") {
+      // A DOS stub names the offset of the "PE\0\0" signature at 0x3c, which
+      // tells a Windows binary from a text file that happens to start "MZ".
+      pe = Buffer.alloc(4);
+      readSync(fd, pe, 0, pe.length, header.readUInt32LE(0x3c));
+    }
   } finally {
     closeSync(fd);
   }
@@ -1190,20 +1370,70 @@ export function nativeBinaryPlatform(file: string): string | undefined {
       header[5] === 2 ? header.readUInt16BE(18) : header.readUInt16LE(18);
     return `linux-${ELF_MACHINES[machine] ?? `machine-${machine}`}`;
   }
-  if (MACH_O_MAGICS.includes(magic)) {
+  // A fat binary's next word is its architecture count; a class file's is its
+  // version, 45 and up.
+  if (
+    MACH_O_MAGICS.includes(magic) ||
+    (magic === MACH_O_FAT_MAGIC && header.readUInt32BE(4) < 45)
+  ) {
     return "darwin";
   }
-  if (header.toString("latin1", 0, 2) === "MZ") {
+  if (pe?.toString("latin1") === "PE\0\0") {
     return "win32";
   }
   return undefined;
 }
 
 /**
- * The packages under `root` that have `.node` addons but none built for
- * `target`, so they'd fail to load there. Returned as `root`-relative paths.
+ * Names no native executable has, so a file with one isn't opened however its
+ * mode reads: an app's own output and most of `node_modules` are these, and
+ * some packages ship every file executable.
+ */
+const NON_BINARY_EXTENSIONS = new Set([
+  ".cjs",
+  ".css",
+  ".cts",
+  ".html",
+  ".js",
+  ".json",
+  ".jsx",
+  ".map",
+  ".md",
+  ".mjs",
+  ".mts",
+  ".rsc",
+  ".sh",
+  ".ts",
+  ".tsx",
+  ".txt",
+  ".wasm",
+  ".yaml",
+  ".yml",
+]);
+
+/**
+ * Whether `entry` is a file to read the header of: a `.node` addon, or a file
+ * with an executable bit, which is how a package that spawns a native worker
+ * (`@next/safe-image-optimization`'s `safe-image-optimization-worker.<platform>`,
+ * `esbuild`'s `bin/esbuild`) ships it. Executables have no common extension,
+ * so it's the mode that picks them out.
+ */
+function mayBeNativeBinary(entry: Dirent): boolean {
+  if (!entry.isFile()) return false;
+  if (entry.name.endsWith(".node")) return true;
+  if (NON_BINARY_EXTENSIONS.has(extname(entry.name).toLowerCase())) {
+    return false;
+  }
+  // eslint-disable-next-line no-bitwise
+  return (statSync(join(entry.parentPath, entry.name)).mode & 0o111) !== 0;
+}
+
+/**
+ * The packages under `root` that have native binaries (`.node` addons, or
+ * executables) but none built for `target`, so they'd fail to load or spawn
+ * there. Returned as `root`-relative paths.
  *
- * A package with addons for several platforms is fine as long as one of them
+ * A package with binaries for several platforms is fine as long as one of them
  * is `target`: packages like `bufferutil` bundle a `darwin` and a
  * `linux-x64` addon and load whichever matches the machine.
  */
@@ -1213,7 +1443,7 @@ export function findForeignNativePackages(
 ): string[] {
   const packages = new Map<string, { matches: boolean; foreign: boolean }>();
   for (const entry of listTree(root)) {
-    if (!entry.isFile() || !entry.name.endsWith(".node")) continue;
+    if (!mayBeNativeBinary(entry)) continue;
     const platform = nativeBinaryPlatform(join(entry.parentPath, entry.name));
     if (!platform) continue;
     const pkg = packageDirOf(root, entry.parentPath);

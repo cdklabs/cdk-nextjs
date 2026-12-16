@@ -89,7 +89,7 @@ There are no imports here. We depend on the shape of strings, files and objects.
 - **Client chunk names** (`main-app-*` for webpack, `turbopack-*.js` for Turbopack). `NextjsGlobalFunctions` prepends `patch-fetch.js` to these, to add `x-amz-content-sha256` to same-origin requests that carry a body (and bodiless POST/PUT) so OAC-signed Function URLs accept the body (`src/nextjs-build/nextjs-build.ts`). The patch itself only touches web globals. The private part is _where_ it's injected. _Upstream:_ an adapter hook for adding a client entry script.
 - **`<distDir>/server/pages/` and `<distDir>/static/` layout**, used to classify static files. _Upstream:_ a `kind` or router field on `staticFiles`.
 - **Build ID is pinned under `deploymentId`**. When `deploymentId` / `NEXT_DEPLOYMENT_ID` is set, `buildId` is a constant, so we derive our own `buildId-deploymentId`. _Upstream:_ document this.
-- **`sharp` resolved through `next`'s package.json**, so the staged Lambda binaries match the copy the optimizer loads. Goes away with an image optimizer output.
+- **`sharp` and `@next/safe-image-optimization` resolved through `next`'s package.json**, so the staged binaries match the copy the optimizer loads. For the second, we also rely on it `require`ing `@next/safe-image-optimization-<platform>-<gnu|musl>` by name (so the root `node_modules/@next` serves it), and on the resolved config's `experimental.imgOptSafeMode` being normalized to `{ nextImage: boolean }`, which decides whether the worker is staged at all. Goes away with an image optimizer output.
 - **`next build` must run from `projectDir`**, because `relative(cwd, projectDir)` is inlined into entrypoints.
 
 ## 4. `next start` behavior copied by hand
