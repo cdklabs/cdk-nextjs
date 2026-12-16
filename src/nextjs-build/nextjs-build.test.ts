@@ -19,6 +19,7 @@ import { App, Stack } from "aws-cdk-lib";
 import { Architecture } from "aws-cdk-lib/aws-lambda";
 import {
   deploymentArchitecture,
+  ImageOptimizerTargets,
   findForeignNativePackages,
   isClientEntrypointChunk,
   isPlatformBinaryPackage,
@@ -32,6 +33,7 @@ import {
   resolveFromNext,
   pinnedPlatformPackage,
   safeImageOptimizationEnabled,
+  StagedImageOptimizers,
   storedSize,
   writePublicFileList,
 } from "./nextjs-build";
@@ -266,15 +268,12 @@ describe("Sharp staging for the deployment target", () => {
     removeHostBinaries(
       root: string,
       projectDir: string,
-    ): { sharp?: string; safeImageOptimization?: string };
+      keep?: readonly string[],
+    ): StagedImageOptimizers;
     stageImageOptimizersForTarget(
       root: { name: string; path: string },
       projectDir: string,
-      targets: {
-        sharp: string;
-        safeImageOptimization: string;
-        installSafeImageOptimization: boolean;
-      },
+      targets: ImageOptimizerTargets,
     ): void;
   };
 
@@ -282,7 +281,7 @@ describe("Sharp staging for the deployment target", () => {
   const sharpOnly = (sharp: string) => ({
     sharp,
     safeImageOptimization: "linux-arm64-gnu",
-    installSafeImageOptimization: false,
+    safeModeEnabled: false,
   });
 
   /** A staged pnpm `sharp` that pins test-version binaries for `platform`. */
@@ -533,7 +532,7 @@ describe("Sharp staging for the deployment target", () => {
         {
           sharp: "linux-arm64",
           safeImageOptimization: target,
-          installSafeImageOptimization: true,
+          safeModeEnabled: true,
         },
       );
 
@@ -557,7 +556,7 @@ describe("Sharp staging for the deployment target", () => {
         {
           sharp: "linux-arm64",
           safeImageOptimization: "linux-riscv64-gnu",
-          installSafeImageOptimization: true,
+          safeModeEnabled: true,
         },
       );
 
@@ -582,7 +581,7 @@ describe("Sharp staging for the deployment target", () => {
         {
           sharp: "linux-arm64",
           safeImageOptimization: target,
-          installSafeImageOptimization: true,
+          safeModeEnabled: true,
         },
       );
 
@@ -608,7 +607,7 @@ describe("Sharp staging for the deployment target", () => {
         {
           sharp: "linux-arm64",
           safeImageOptimization: target,
-          installSafeImageOptimization: true,
+          safeModeEnabled: true,
         },
       );
 
@@ -626,7 +625,7 @@ describe("Sharp staging for the deployment target", () => {
         {
           sharp: "linux-arm64",
           safeImageOptimization: target,
-          installSafeImageOptimization: true,
+          safeModeEnabled: true,
         },
       );
 
@@ -654,7 +653,7 @@ describe("Sharp staging for the deployment target", () => {
           {
             sharp: "linux-arm64",
             safeImageOptimization: target,
-            installSafeImageOptimization: true,
+            safeModeEnabled: true,
           },
         );
       }

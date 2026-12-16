@@ -392,7 +392,7 @@ export class NextjsBuild extends Construct {
     const targets: ImageOptimizerTargets = {
       sharp: `${isFunctions ? "linux" : "linuxmusl"}-${arch}`,
       safeImageOptimization: `linux-${arch}-${isFunctions ? "gnu" : "musl"}`,
-      installSafeImageOptimization: safeImageOptimizationEnabled(
+      safeModeEnabled: safeImageOptimizationEnabled(
         manifest.config.experimental,
       ),
     };
@@ -829,14 +829,14 @@ export class NextjsBuild extends Construct {
         SHARP_BINARIES,
         this.getSharpBinaryPackages(staged.sharp, targets.sharp),
       );
-    } else if (isDefault && !targets.installSafeImageOptimization) {
+    } else if (isDefault && !targets.safeModeEnabled) {
       // Under `imgOptSafeMode`, `/_next/image` doesn't use sharp.
       console.warn(
         `${LOG_PREFIX} "sharp" not found in the staged build output. Add "sharp" as a dependency of your Next.js app to enable image optimization.`,
       );
     }
 
-    if (!targets.installSafeImageOptimization || staged.kept) {
+    if (!targets.safeModeEnabled || staged.kept) {
       return;
     }
     if (staged.safeImageOptimization) {
@@ -885,7 +885,7 @@ export class NextjsBuild extends Construct {
     projectDir: string,
     keep: readonly string[] = [],
   ): StagedImageOptimizers {
-    const kept = (name: string) =>
+    const isKept = (name: string) =>
       keep.some(
         (pkg) =>
           name === pkg.split("/")[1] ||
@@ -930,7 +930,7 @@ export class NextjsBuild extends Construct {
         }
       }
       if (!isPlatformBinaryPackage(entry.parentPath, entry.name)) continue;
-      if (kept(entry.name)) {
+      if (isKept(entry.name)) {
         keptAny = true;
         continue;
       }
@@ -1161,15 +1161,15 @@ const SAFE_IMAGE_OPTIMIZATION_BINARIES: PlatformBinaries = {
  * `sharp`, `linux-arm64-gnu` / `linux-arm64-musl` for
  * `@next/safe-image-optimization`.
  */
-interface ImageOptimizerTargets {
+export interface ImageOptimizerTargets {
   readonly sharp: string;
   readonly safeImageOptimization: string;
   /** `experimental.imgOptSafeMode`, the only time Next.js loads the worker. */
-  readonly installSafeImageOptimization: boolean;
+  readonly safeModeEnabled: boolean;
 }
 
 /** The staged JS packages whose binaries are installed for the target. */
-interface StagedImageOptimizers {
+export interface StagedImageOptimizers {
   readonly sharp?: string;
   readonly safeImageOptimization?: string;
   /** Whether a platform package `removeHostBinaries` was told to keep was there. */
