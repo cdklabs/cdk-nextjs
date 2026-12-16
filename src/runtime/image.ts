@@ -394,6 +394,7 @@ type PreviousImageEntry = Parameters<
 >[3]["previousCacheEntry"];
 
 type ImageOptimizerModule = NextImageModules["optimizer"];
+type TransformOptions = Parameters<ImageOptimizerModule["imageOptimizer"]>[2];
 
 /**
  * `imageOptimizer`'s third argument, in the shape the app's `next` expects.
@@ -407,7 +408,7 @@ type ImageOptimizerModule = NextImageModules["optimizer"];
 export function transformOptionsFor(
   optimizer: Pick<ImageOptimizerModule, "getImageOptimizerTransformOptions">,
   nextConfig: NextConfigComplete,
-): Parameters<ImageOptimizerModule["imageOptimizer"]>[2] {
+): TransformOptions {
   const images = {
     dangerouslyAllowSVG: nextConfig.images.dangerouslyAllowSVG,
     minimumCacheTTL: nextConfig.images.minimumCacheTTL,
@@ -422,9 +423,10 @@ export function transformOptionsFor(
     });
   }
   // Next.js before 16.5, typed against 16.5's signature.
-  return { experimental: nextConfig.experimental, images } as Parameters<
-    ImageOptimizerModule["imageOptimizer"]
-  >[2];
+  return {
+    experimental: nextConfig.experimental,
+    images,
+  } as TransformOptions;
 }
 
 interface ImageCache {

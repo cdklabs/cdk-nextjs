@@ -228,15 +228,6 @@ handler of its own for either:
   before this every other instance kept serving the revalidated value, even into
   pages re-rendered because of that revalidation.
 
-From Next.js 16.5, a `'use cache'` or `'use cache: remote'` entry's key includes
-the values of the environment variables its route's code reads
-(`experimental.durableUseCacheEntries`, on by default). Don't read one that differs per instance, such as
-`AWS_LAMBDA_LOG_STREAM_NAME` or the Lambda credentials (`AWS_ACCESS_KEY_ID`,
-`AWS_SESSION_TOKEN`), anywhere in a route that uses `'use cache: remote'`.
-Each instance would get its own key, and no entry would be shared. The AWS SDK
-packages are in Next.js's default `serverExternalPackages`, so the credentials it
-reads aren't counted.
-
 Both read the same per-tag marker rows in the revalidation table that ISR and
 the data cache use. A tag an instance has not seen yet — an entry read from S3,
 a page's implicit `revalidatePath` tags — is read from its marker before it is
@@ -266,6 +257,17 @@ kept until a deploy replaces their build, whose post-deploy step deletes them.
 Two instances that generate the same `'use cache: remote'` entry at the same
 moment both store it; each serves its own copy until that copy's `revalidate`
 time, after which S3's is used.
+
+From Next.js 16.5, a Turbopack build keys each `'use cache'` and
+`'use cache: remote'` entry by the values of the environment variables its
+route's code reads as well (`experimental.durableUseCacheEntries`, on by
+default; webpack builds don't). So in a route that uses `'use cache: remote'`,
+don't read a variable that differs per instance, such as
+`AWS_LAMBDA_LOG_STREAM_NAME` or the Lambda credentials (`AWS_ACCESS_KEY_ID`,
+`AWS_SESSION_TOKEN`): each instance would get its own key, and no entry would be
+shared. A package listed in `serverExternalPackages` isn't bundled, so its reads
+don't count. Next.js lists `@aws-sdk/client-s3` and `@aws-sdk/s3-presigned-post`
+there by default; add any other AWS SDK client such a route calls.
 
 #### `CDK_NEXTJS_TAG_REFRESH_MS`
 
@@ -814,6 +816,8 @@ Note: CloudFront distributions take several minutes to create/update, so this ar
 - If using `NextjsGlobalFunctions`, a `HEAD` request is answered with `content-length: 0`, whatever length your handler declares. This is Lambda Function URL behavior.
 - On Next.js 16.4.5 and later, a `HEAD` to an App Router route handler carries no `content-length` on the other types either: Next.js strips `content-length`, `content-encoding` and `transfer-encoding` from a route handler's `Response` ([GHSA-pc58-hwjq-p385](https://github.com/vercel/next.js/security/advisories/GHSA-pc58-hwjq-p385)). On earlier versions the declared length reaches the client through API Gateway (`NextjsRegionalFunctions`), a Web Function endpoint (`NextjsGlobalWebFunctions`), and from an ALB, with or without CloudFront in front (the two Containers types).
 - On Next.js 16.4.5 and later, a route handler that returns a body it compressed itself, with its own `content-encoding`, sends the client a body it cannot decode, on every method and deployment type: the same filter drops the `content-encoding`, whatever the content type. This happens under `next start` too. Return the uncompressed body instead: cdk-nextjs compresses it when next.config's `compress` is on (the default) and the content type is text-like (`text/*`, JSON, JavaScript, XML, SVG), and sends it uncompressed otherwise.
+- On Next.js 16.5 and later, `next start` follows a redirect from an `<Image>` whose `src` is a route of the app itself (up to `images.maximumRedirects`). cdk-nextjs doesn't yet: such an image answers 400 (`"url" parameter is valid but internal response is invalid`), on every deployment type. Point `src` at the redirect's target instead.
+- `experimental.imgOptSafeMode`, which optimizes images with `@next/safe-image-optimization` instead of `sharp` (Next.js 16.5 and later), isn't supported yet. cdk-nextjs installs the deployment target's binaries for `sharp` only, so unless the app is built on the same platform and architecture as the target, `/_next/image` serves unoptimized originals, and Next.js logs `Failed to initialize "@next/safe-image-optimization"`.
 - Group patterns declared via [`functionGroups`](#splitting-a-large-app-across-functions) also count against the CloudFront behavior limit above.
 - If using `NextjsRegionalFunctions` without a custom domain, API Gateway REST APIs require a [stage name](https://docs.aws.amazon.com/apigateway/latest/developerguide/set-up-stages.html) (default: `/prod`) to be specified. This causes links to pages and static assets to break because they're not prefixed with the stage name. You can work around this issue by specifying [basePath](https://nextjs.org/docs/app/api-reference/config/next-config-js/basePath) in next.config.js as your stage name — leave the construct's `basePath` prop unset when you do, since API Gateway strips the stage before matching resources. API Gateway strips the stage from the path it passes to Lambda; cdk-nextjs puts it back for an app whose `basePath` starts with it, reading the stage off each request, so no middleware is needed and a renamed stage needs no configuration. Mapping a custom domain at the root avoids all of this — see [examples/regional-functions/README.md](./examples/regional-functions/README.md#with-a-custom-domain-no-stage-workarounds).
 
