@@ -833,7 +833,8 @@ export class NextjsBuild extends Construct {
         SHARP_BINARIES,
         this.getSharpBinaryPackages(staged.sharp, targets.sharp),
       );
-    } else if (isDefault) {
+    } else if (isDefault && !targets.installSafeImageOptimization) {
+      // Under `imgOptSafeMode`, `/_next/image` doesn't use sharp.
       console.warn(
         `${LOG_PREFIX} "sharp" not found in the staged build output. Add "sharp" as a dependency of your Next.js app to enable image optimization.`,
       );
@@ -844,18 +845,20 @@ export class NextjsBuild extends Construct {
     }
     if (staged.safeImageOptimization) {
       // No fallback version: the worker exits on a version mismatch, and a
-      // platform the package doesn't pin has no package to download.
-      this.installPlatformPackages(
-        root.path,
+      // platform the package doesn't pin has no package to download, so that
+      // warns and installs nothing.
+      const pinned = pinnedPlatformPackage(
+        staged.safeImageOptimization,
         SAFE_IMAGE_OPTIMIZATION_BINARIES,
-        [
-          pinnedPlatformPackage(
-            staged.safeImageOptimization,
-            SAFE_IMAGE_OPTIMIZATION_BINARIES,
-            worker,
-          ),
-        ],
+        worker,
       );
+      if (pinned) {
+        this.installPlatformPackages(
+          root.path,
+          SAFE_IMAGE_OPTIMIZATION_BINARIES,
+          [pinned],
+        );
+      }
     } else if (isDefault) {
       console.warn(
         `${LOG_PREFIX} "experimental.imgOptSafeMode" is on, but "@next/safe-image-optimization" is not in the staged build output, so images will not be optimized. It ships with Next.js 16.5 and later.`,
@@ -986,8 +989,14 @@ export class NextjsBuild extends Construct {
     return [
       { name: `sharp-libvips-${platform}`, version: "1.2.4" },
       { name: `sharp-${platform}`, version: "0.34.5" },
-    ].map(({ name, version }) =>
-      pinnedPlatformPackage(sharpSource, SHARP_BINARIES, name, version),
+    ].map(
+      (fallback) =>
+        pinnedPlatformPackage(
+          sharpSource,
+          SHARP_BINARIES,
+          fallback.name,
+          fallback.version,
+        ) ?? fallback,
     );
   }
 
@@ -1149,7 +1158,7 @@ const SAFE_IMAGE_OPTIMIZATION_BINARIES: PlatformBinaries = {
 };
 
 /**
- * The platform each image optimizer's binaries are installed for, spelled the
+ * What each image optimizer's binaries are installed for: the platform, spelled the
  * way its packages spell it: `linux-arm64` / `linuxmusl-arm64` for `sharp`,
  * `linux-arm64-gnu` / `linux-arm64-musl` for `@next/safe-image-optimization`.
  */
@@ -1193,16 +1202,18 @@ export function safeImageOptimizationEnabled(experimental: unknown): boolean {
  * libvips version at load, and `@next/safe-image-optimization`'s worker exits
  * on a version mismatch.
  *
- * Without a pin, `fallbackVersion` is used with a warning, and with none of
- * that either, this throws: an unpinned platform usually has no package to
- * download, and a curl 404 later wouldn't say which.
+ * Without a pin, `fallbackVersion` is used with a warning. With no fallback
+ * either, this warns and returns `undefined`, so nothing is installed: an
+ * unpinned platform usually has no package to download, and a curl 404 later
+ * wouldn't say which. A warning rather than an error, as before this package
+ * was staged at all: the image is served unoptimized.
  */
 export function pinnedPlatformPackage(
   source: string,
   binaries: PlatformBinaries,
   name: string,
   fallbackVersion?: string,
-): { name: string; version: string } {
+): { name: string; version: string } | undefined {
   const manifest = JSON.parse(
     readFileSync(join(source, "package.json"), "utf-8"),
   );
@@ -1212,9 +1223,10 @@ export function pinnedPlatformPackage(
     return { name, version };
   }
   if (!fallbackVersion) {
-    throw new Error(
-      `${LOG_PREFIX} ${manifest.name}@${manifest.version} does not pin "${pkg}", so there is no version of it to install for the deployment target.`,
+    console.warn(
+      `${LOG_PREFIX} ${manifest.name}@${manifest.version} does not pin "${pkg}", so none is installed for the deployment target, and images will not be optimized.`,
     );
+    return undefined;
   }
   console.warn(
     `${LOG_PREFIX} ${manifest.name}@${manifest.version} does not pin "${pkg}"; falling back to ${fallbackVersion}.`,
@@ -1380,6 +1392,8 @@ const ELF_MACHINES: Record<number, string> = { 62: "x64", 183: "arm64" };
 const MACH_O_MAGICS = [0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe];
 /** A universal Mach-O, which shares its magic with Java's `.class` files. */
 const MACH_O_FAT_MAGIC = 0xcafebabe;
+/** A universal Mach-O with 64-bit offsets, which no class file shares. */
+const MACH_O_FAT_MAGIC_64 = 0xcafebabf;
 
 /**
  * The platform a native binary (a `.node` addon or an executable) was compiled
@@ -1418,6 +1432,7 @@ export function nativeBinaryPlatform(file: string): string | undefined {
   // version, 45 and up.
   if (
     MACH_O_MAGICS.includes(magic) ||
+    magic === MACH_O_FAT_MAGIC_64 ||
     (magic === MACH_O_FAT_MAGIC && header.readUInt32BE(4) < 45)
   ) {
     return "darwin";

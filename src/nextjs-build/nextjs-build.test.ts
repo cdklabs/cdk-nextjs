@@ -684,12 +684,16 @@ describe("pinnedPlatformPackage", () => {
     warn.mockRestore();
   });
 
-  // Rather than a bare curl 404 for a package that doesn't exist.
-  it("throws, naming the package, with no pin and no fallback", () => {
+  // Rather than a bare curl 404 for a package that doesn't exist, or a synth
+  // that fails where it used to serve the image unoptimized.
+  it("warns and returns undefined with no pin and no fallback", () => {
     manifest({});
-    expect(() => pinnedPlatformPackage(dir, nsio, name)).toThrow(
-      `does not pin "@next/${name}"`,
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    expect(pinnedPlatformPackage(dir, nsio, name)).toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(`does not pin "@next/${name}"`),
     );
+    warn.mockRestore();
   });
 });
 
@@ -791,6 +795,9 @@ describe("nativeBinaryPlatform", () => {
     header.writeUInt32BE(65, 4);
     writeFileSync(join(dir, "A.class"), header);
     expect(nativeBinaryPlatform(join(dir, "A.class"))).toBeUndefined();
+    header.writeUInt32BE(0xcafebabf, 0);
+    writeFileSync(join(dir, "fat64"), header);
+    expect(nativeBinaryPlatform(join(dir, "fat64"))).toBe("darwin");
   });
 });
 
