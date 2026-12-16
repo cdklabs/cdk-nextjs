@@ -228,6 +228,15 @@ handler of its own for either:
   before this every other instance kept serving the revalidated value, even into
   pages re-rendered because of that revalidation.
 
+From Next.js 16.5, a `'use cache'` or `'use cache: remote'` entry's key includes
+the values of the environment variables its route's code reads
+(`experimental.durableUseCacheEntries`, on by default). Don't read one that differs per instance, such as
+`AWS_LAMBDA_LOG_STREAM_NAME` or the Lambda credentials (`AWS_ACCESS_KEY_ID`,
+`AWS_SESSION_TOKEN`), anywhere in a route that uses `'use cache: remote'`.
+Each instance would get its own key, and no entry would be shared. The AWS SDK
+packages are in Next.js's default `serverExternalPackages`, so the credentials it
+reads aren't counted.
+
 Both read the same per-tag marker rows in the revalidation table that ISR and
 the data cache use. A tag an instance has not seen yet — an entry read from S3,
 a page's implicit `revalidatePath` tags — is read from its marker before it is

@@ -8,16 +8,18 @@ const INSTANCE_ID = Symbol.for('app-playground.instance-id');
  * of it shares; the `use-cache` e2e needs to tell instances apart to show a
  * cache entry is shared between them rather than per process.
  *
- * Lambda's log stream is one per execution environment, and the ECS metadata URI
- * embeds the task. Anything else (`next start`) gets a random id per process,
- * kept on `globalThis` so every route bundle in the process reports the same one.
+ * Each runs one Node.js process, so a random id per process tells them apart.
+ * It is kept on `globalThis` so every route bundle in the process reports the
+ * same one.
+ *
+ * Not read from a per-instance env var such as `AWS_LAMBDA_LOG_STREAM_NAME`:
+ * from Next.js 16.5 a `'use cache'` key hashes the values of the env vars its
+ * route's code reads, so the `/api/use-cache/*` routes, which import this, would
+ * get a different key on every instance and never share an entry.
  */
 export function instanceId(): string {
   const global = globalThis as { [INSTANCE_ID]?: string };
-  global[INSTANCE_ID] ??=
-    process.env['AWS_LAMBDA_LOG_STREAM_NAME'] ??
-    process.env['ECS_CONTAINER_METADATA_URI_V4'] ??
-    `process-${crypto.randomUUID()}`;
+  global[INSTANCE_ID] ??= `process-${crypto.randomUUID()}`;
   return global[INSTANCE_ID];
 }
 
