@@ -115,10 +115,11 @@ type, 17 green, no cdk-nextjs defect. The failures are what to expect on a re-ru
 | `invalid-static-asset-404-{app,pages}-asset-prefix` | fail    | Nothing serves `assetPrefix` on the regional types; cdk-nextjs warns at synth (`isAssetPrefixUnserved`).            |
 
 `app-basepath`'s third skipped case, `should redirect externally when encountering
-absolute URLs on the same host outside the basePath`, passed both attempts in the
-2026-12-16 re-check on 16.5.2, which waits for the browser's request to the
-proxied third-party page instead of for its URL to commit, and it left the
-exclusion. The two streamed-redirect cases still fail, as above.
+absolute URLs on the same host outside the basePath`, left the exclusion in the
+2026-12-16 re-check. It passed both attempts on 16.5.2, which rewrote it to wait
+for the browser's request rather than for the URL to commit, and on 16.4.6 too,
+in the same five-file run, so the exclusion had gone stale before the rewrite. The
+two streamed-redirect cases still fail on both, as above.
 
 Then in CI on 2026-09-28, the whole manifest (437 files) in 10 shards: 428 green,
 8 of them only on retry, mostly `basePath` fixtures (the ~90s stage settle in the
