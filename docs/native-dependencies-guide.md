@@ -1,13 +1,16 @@
 # Native Dependencies Guide
 
-`next build` traces native addons (`.node` files) from the machine it runs on.
-cdk-nextjs swaps `sharp` for the platform your app deploys to, but nothing else.
+`next build` traces native code (`.node` addons, and executables a package
+spawns) from the machine it runs on. cdk-nextjs swaps the image optimizers'
+binaries (`sharp`'s, and `@next/safe-image-optimization`'s worker) for the
+platform your app deploys to, but nothing else.
 Any other native dependency built on a Mac, or on an x64 CI runner deploying
 arm64, is staged for the wrong platform and fails with `MODULE_NOT_FOUND` or
 `ERR_DLOPEN_FAILED` on the first request that loads it.
 
-Synth warns about this, naming each staged package whose addons are all for a
-platform other than the target:
+Synth warns about this, naming each staged package whose native binaries
+(`.node` addons, and files with an executable bit) are all for a platform other
+than the target:
 
 ```
 [WARNING] /MyStack/Nextjs/NextjsBuild: [cdk-nextjs] Deployment root "default"
@@ -26,7 +29,7 @@ The target is:
 `<arch>` is the Lambda's architecture for Functions (`arm64` or `x64`), and the
 synth machine's for Containers.
 
-The check reads only the OS and CPU of each addon, not its libc, so the wrong
+The check reads only the OS and CPU of each binary, not its libc, so the wrong
 libc variant passes synth. A `-musl` package on a Functions Lambda passes synth,
 then fails at runtime with `ERR_DLOPEN_FAILED`. Use `-gnu` packages for
 Functions and `-musl` packages for Containers.
@@ -70,10 +73,10 @@ With `skipBuild: true`, `buildCommand` doesn't run, so run the script yourself
 after your own build.
 
 The warning checks the script's result: `NextjsBuild` runs the check after
-`buildCommand` and after it stages `sharp`. If the script stages nothing, for
-example because a cdk-nextjs release changed the staged layout, the foreign
-addon stays and synth warns. Run `cdk synth --strict` in CI so that a staging
-miss stops the deploy instead of shipping.
+`buildCommand` and after it stages the image optimizers. If the script stages
+nothing, for example because a cdk-nextjs release changed the staged layout, the
+foreign binary stays and synth warns. Run `cdk synth --strict` in CI so that a
+staging miss stops the deploy instead of shipping.
 
 `npm pack` fetches the tarball from the registry without your package manager's
 checks: it doesn't verify the lockfile's integrity hash, and it ignores rules
