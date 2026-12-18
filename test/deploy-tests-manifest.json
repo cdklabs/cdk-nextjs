@@ -458,6 +458,14 @@
         "writes an overlay manifest the workflow appends to NEXT_EXTERNAL_TESTS_FILTERS. An entry without",
         "`failed` excludes the whole file; with `failed`, only those cases. Never a cdk-nextjs defect."
       ],
+      "regional-containers": {
+        "test/e2e/app-dir/segment-cache/cached-navigations/cached-navigations.test.ts": {
+          "comment": "Plain HTTP drops the `Secure` draft mode cookie, so the page never loads in draft mode and the case's 'nothing is reusable' assertion sees reused content. New in 16.5.",
+          "failed": [
+            "cached navigations does not reuse anything from a draft mode HTML load"
+          ]
+        }
+      },
       "regional-functions": {
         "test/e2e/app-dir/actions-streaming/actions-streaming.test.ts": {
           "comment": "The action fetches location.origin from the server: 127.0.0.1 behind the stage proxy, unreachable from the Lambda."
@@ -469,8 +477,7 @@
           "comment": "A streamed action redirect() is a server-side fetch of the app's own origin: 127.0.0.1 behind the stage proxy.",
           "failed": [
             "app dir - basepath should properly stream an internal server action redirect() with a relative URL",
-            "app dir - basepath should properly stream an internal server action redirect() with a absolute URL",
-            "app dir - basepath should redirect externally when encountering absolute URLs on the same host outside the basePath"
+            "app dir - basepath should properly stream an internal server action redirect() with a absolute URL"
           ]
         },
         "test/e2e/next-form/default/app-dir.test.ts": {
@@ -518,12 +525,13 @@
   "suites": {
     "test/e2e/app-dir/segment-cache/cached-navigations/cached-navigations.test.ts": {
       "comment": [
-        "1 of 20 cases skipped. It is new in 16.4, and its deploy branch asserts Vercel's",
+        "1 of 22 cases skipped. It is new in 16.4, and its deploy branch asserts Vercel's",
         "minimal-mode serving: a repeat navigation to an on-demand param of a fully static page",
         "makes no request, because the platform answers the RSC navigation with a completed",
         "prerender ('#'-marked). cdk-nextjs runs Next.js like `next start`, which answers it with",
         "a live render (unmarked, so partial) - the case's own non-deploy branch expects exactly",
-        "that request. Unsupported (next start serving model); see docs/harness-coverage.md."
+        "that request. Unsupported (next start serving model); see docs/harness-coverage.md.",
+        "Regional Containers skips one more, through `rules.excludeByType`."
       ],
       "failed": [
         "cached navigations caches a fully static on-demand param for repeated navigations"
@@ -576,16 +584,15 @@
     },
     "test/e2e/app-dir/resume-data-cache/resume-data-cache.test.ts": {
       "comment": [
-        "3 of 5 cases. The two skipped ones assert that the first dynamic RSC request",
-        "after a tag revalidation still returns *stale* data. Next.js tracks tag",
-        "staleness in an in-process Map (tags-manifest.external.ts), so a distributed",
-        "cache handler has no way to say \"stale, serve it anyway\" - ours is",
-        "immediately fresh instead. Unreachable rather than broken; see",
-        "docs/harness-coverage.md."
+        "2 of 8 cases; 3 skipped, and 3 more gated out of deploy mode upstream (one passes without",
+        "running). The 3 read `NEXT_TEST_CACHE_TAG_PREFIX`, set by `nextTestSetup({ env })`, at request",
+        "time, and the deployed app never gets it. Unsupported (a test's `env` reaches `next build`, not",
+        "the deployed app); see docs/harness-coverage.md."
       ],
       "failed": [
-        "resume-data-cache should have consistent data between static and dynamic renders with use cache",
-        "resume-data-cache should have consistent data between static and dynamic renders with fetch cache"
+        "resume-data-cache should have consistent data between static and dynamic renders fetch cache initial",
+        "resume-data-cache should see fresh data after updateTag in server action with use cache",
+        "resume-data-cache should see fresh data after updateTag in server action with fetch cache"
       ],
       "flakey": []
     },
@@ -758,32 +765,6 @@
         "segment cache (metadata) requests only the head when the page segments are cached"
       ],
       "flakey": []
-    },
-    "test/e2e/third-parties/index.test.ts": {
-      "comment": [
-        "3 of 4 cases; renders GTM skipped. It loads Google Tag Manager for the made-up container",
-        "`GTM-XYZ` and waits for `window.google_tag_manager['GTM-XYZ']`, which only Google's own",
-        "gtm.js defines. Between the 2026-12-07 and 2026-12-13 scheduled runs googletagmanager.com",
-        "began answering gtm.js for an unknown container with a 404, so the object never appears:",
-        "both attempts, every NextjsType. The `_next-gtm` script tag itself still renders. Upstream",
-        "(a fixture that depends on a live third-party response). vercel/next.js#103124 (16.4.x:",
-        "#103152) stubs the script instead; drop this entry once the pin includes it. See docs/harness-coverage.md."
-      ],
-      "failed": ["@next/third-parties basic usage renders GTM"],
-      "flakey": []
-    },
-    "test/e2e/app-dir/third-parties/basic.test.ts": {
-      "comment": [
-        "3 of 4 cases; renders GTM skipped. It loads Google Tag Manager for the made-up container",
-        "`GTM-XYZ` and waits for `window.google_tag_manager['GTM-XYZ']`, which only Google's own",
-        "gtm.js defines. Between the 2026-12-07 and 2026-12-13 scheduled runs googletagmanager.com",
-        "began answering gtm.js for an unknown container with a 404, so the object never appears:",
-        "both attempts, every NextjsType. The `_next-gtm` script tag itself still renders. Upstream",
-        "(a fixture that depends on a live third-party response). vercel/next.js#103124 (16.4.x:",
-        "#103152) stubs the script instead; drop this entry once the pin includes it. See docs/harness-coverage.md."
-      ],
-      "failed": ["@next/third-parties basic usage renders GTM"],
-      "flakey": []
     }
   },
   "excluded-notes": {
@@ -831,8 +812,10 @@
       "seconds without deploying anything."
     ],
     "test/e2e/app-dir/segment-cache/cdn-cache-busting/cdn-cache-busting.test.ts": [
-      "Not excluded by us: next.js itself skips this file under `isNextDeploy`. Listed only as a worked",
-      "example of the README's claim that deploy mode gates out what cannot work behind a CDN."
+      "Not excluded by us: next.js itself skips this file in deploy mode, with `@force-gate !deploy`",
+      "since 16.5 (an `isNextDeploy` early return before), because it runs behind an in-process fake",
+      "CDN. Listed only as a worked example of the README's claim that deploy mode gates out what",
+      "cannot work behind a CDN."
     ],
     "skipDeployment, 236 files": [
       "`nextTestSetup({ skipDeployment: true })` makes next.js replace the entire file with",
@@ -973,7 +956,7 @@
     "next-version": "16.5.2",
     "e2e-files": 1313,
     "included": 421,
-    "included-in-part": 18,
+    "included-in-part": 16,
     "edge-free": 1104,
     "candidates": 229,
     "disqualified-by": {

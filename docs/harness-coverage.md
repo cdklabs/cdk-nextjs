@@ -40,7 +40,7 @@ verify, which every e2e-harness run does in shard 1).
 | candidates after every screen | **229** |
 | deployed and screened         | 472     |
 | in `rules.include`            | 421     |
-| plus, per-case, in `suites`   | 18      |
+| plus, per-case, in `suites`   | 16      |
 
 16.4 reopened the candidate pool. next.js replaced most `skipDeployment: true`
 calls with `// @force-gate !deploy` pragmas, and in doing so dropped the deploy
@@ -59,16 +59,16 @@ included files passing on each scheduled run.
 its other changes brings the candidates to 229. None of the new ones is deployed
 yet.
 
-| Verdict       | Files                                                                                                                                                                                                                                                                                                                                                                        |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| pass          | 417 whole files, plus the passing cases of the 18 `suites` files                                                                                                                                                                                                                                                                                                             |
-| fixed         | the defects in the table below                                                                                                                                                                                                                                                                                                                                               |
-| bug           | none open                                                                                                                                                                                                                                                                                                                                                                    |
-| upstream      | 2 — `rewrites-destination-query-array`, `incremental-cache-path-traversal`, plus the skipped `renders GTM` case of both `third-parties` files                                                                                                                                                                                                                                |
-| unsupported   | 4 whole files (`prerender-encoding`, `middleware-fetches-with-any-http-method`, `revalidate-dynamic`, `proxy-readable-toweb`), plus the skipped cases of `trailingslash`, `revalidate-path-with-rewrites`, `partial-fallback-shell-upgrade`, `cached-navigations` and the 6 `invalid-static-asset-404-*` files, and 209 files the edge screen disqualifies without deploying |
-| CDN-inherent  | the 4 skipped cases of `dynamic-route-interpolation`                                                                                                                                                                                                                                                                                                                         |
-| architectural | the 2 skipped `resume-data-cache` cases                                                                                                                                                                                                                                                                                                                                      |
-| no signal     | 49 — 2 gated by next.js (plus 3 cases next.js runs as `.failing` in deploy mode), 29 `skipDeployment` or stubbed in deploy mode, 18 `next-config-ts-native-ts` files that cannot be built here                                                                                                                                                                               |
+| Verdict       | Files                                                                                                                                                                                                                                                                                                                                                     |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| pass          | 419 whole files, plus the passing cases of the 16 `suites` files                                                                                                                                                                                                                                                                                          |
+| fixed         | the defects in the table below                                                                                                                                                                                                                                                                                                                            |
+| bug           | none open                                                                                                                                                                                                                                                                                                                                                 |
+| upstream      | 2 — `rewrites-destination-query-array`, `incremental-cache-path-traversal`                                                                                                                                                                                                                                                                                |
+| unsupported   | 4 whole files (`prerender-encoding`, `middleware-fetches-with-any-http-method`, `revalidate-dynamic`, `proxy-readable-toweb`), plus the skipped cases of `trailingslash`, `revalidate-path-with-rewrites`, `partial-fallback-shell-upgrade`, `cached-navigations`, `resume-data-cache`, 6 `invalid-static-asset-404-*` files, and 209 edge-screened files |
+| CDN-inherent  | the 4 skipped cases of `dynamic-route-interpolation`                                                                                                                                                                                                                                                                                                      |
+| architectural | none exercised (the 2 `resume-data-cache` cases are gated out of deploy mode upstream)                                                                                                                                                                                                                                                                    |
+| no signal     | 49 — 2 gated by next.js (plus 3 cases next.js runs as `.failing` in deploy mode), 29 `skipDeployment` or stubbed in deploy mode, 18 `next-config-ts-native-ts` files that cannot be built here                                                                                                                                                            |
 
 ### Which types the harness proves
 
@@ -114,6 +114,13 @@ type, 17 green, no cdk-nextjs defect. The failures are what to expect on a re-ru
 | `app-dir/redirect-rewrite-dynamic-basepath`         | 1 / 2   | Same, surfacing as a 500 from the runtime's error path.                                                             |
 | `invalid-static-asset-404-{app,pages}-asset-prefix` | fail    | Nothing serves `assetPrefix` on the regional types; cdk-nextjs warns at synth (`isAssetPrefixUnserved`).            |
 
+`app-basepath`'s third skipped case, `should redirect externally when encountering
+absolute URLs on the same host outside the basePath`, left the exclusion in the
+2026-12-16 re-check. It passed both attempts on 16.5.2, which rewrote it to wait
+for the browser's request rather than for the URL to commit, and on 16.4.6 too,
+in the same five-file run, so the exclusion had gone stale before the rewrite. The
+two streamed-redirect cases still fail on both, as above.
+
 Then in CI on 2026-09-28, the whole manifest (437 files) in 10 shards: 428 green,
 8 of them only on retry, mostly `basePath` fixtures (the ~90s stage settle in the
 README). Beyond the table above, the same two causes failed four more files, and
@@ -139,10 +146,17 @@ the bundles case removes the stray rejections too.
 The list is the manifest's `rules.include`; it is not duplicated here. Notes worth
 having when one of them goes red:
 
+- **`third-parties` and `app-dir/third-parties/basic` run whole again.** Their
+  `renders GTM` case waited for `window.google_tag_manager['GTM-XYZ']`, which only
+  Google's own `gtm.js` defines, and from 2026-12-07/13 Google answered the made-up
+  container with a 404, so it failed both attempts on every type and sat in `suites`.
+  16.5.2 stubs Google's scripts with Playwright's `page.route`
+  ([vercel/next.js#103124](https://github.com/vercel/next.js/pull/103124)), and both
+  files passed whole on every type, attempt 0, in the 2026-12-16 re-check.
 - **Retry passes.** `app-dir/router-autoscroll`, `app-dir/bfcache-regression` and
-  `app-dir/third-parties` (back in `rules.include` from the 16.4.6 pin; its GTM case
-  is now in `suites`, see below) each failed attempt 0 once on their own scroll or
-  embed assertions, with no cdk-nextjs error, and passed on retry 1.
+  `app-dir/third-parties` (back in `rules.include` from the 16.4.6 pin) each failed
+  attempt 0 once on their own scroll or embed assertions, with no cdk-nextjs error,
+  and passed on retry 1.
   The harness runs `--retries 1`. Suspect these first if a run goes red for no
   other reason.
 - **Slowest file:** `instrumentation-client-hook`, ~677s.
@@ -174,7 +188,7 @@ verdict below.
 | File                                                               | Cases      | Skipped, and why                                                                                               |
 | ------------------------------------------------------------------ | ---------- | -------------------------------------------------------------------------------------------------------------- |
 | `app-dir/trailingslash`                                            | 6 / 8      | 2 `should revalidate a page with generated static params` — unsupported (async invalidation)                   |
-| `app-dir/resume-data-cache`                                        | 3 / 5      | 2 `should have consistent data between static and dynamic renders` — architectural                             |
+| `app-dir/resume-data-cache`                                        | 2 / 5      | 3 reading `NEXT_TEST_CACHE_TAG_PREFIX` at request time — unsupported (test `env` not deployed)                 |
 | `dynamic-route-interpolation`                                      | 3 / 7      | 4 requesting unencoded `[`/`]` — CDN-inherent                                                                  |
 | `app-dir/revalidate-path-with-rewrites`                            | 1 / 2      | `static page` — unsupported (async invalidation)                                                               |
 | `app-dir/partial-fallback-shell-upgrade`                           | 10 / 13    | 3 waiting for `x-vercel-cache: HIT` — unsupported (Vercel's response header)                                   |
@@ -184,8 +198,7 @@ verdict below.
 | `app-dir/app-client-cache/client-cache.defaults`                   | 9 / 10     | `flakey`: `should refetch the full page after 5 mins` — timing (upstream wait is a no-op)                      |
 | `app-dir/metadata-streaming-parallel-routes`                       | 4 / 6      | 2 `should only bundle the selected metadata resolution implementation` — no signal (`@gate !deploy` inversion) |
 | `app-dir/segment-cache/metadata`                                   | 2 / 3      | `requests only the head when the page segments are cached` — no signal (`@gate !deploy` inversion)             |
-| `app-dir/segment-cache/cached-navigations`                         | 19 / 20    | `caches a fully static on-demand param for repeated navigations` — unsupported (`next start` serving)          |
-| `third-parties` (+ `app-dir/third-parties/basic`)                  | 3 / 4 each | `renders GTM` — upstream (Google now 404s the fixture's made-up GTM container)                                 |
+| `app-dir/segment-cache/cached-navigations`                         | 21 / 22    | `caches a fully static on-demand param for repeated navigations` — unsupported (`next start` serving)          |
 
 The `next-form` case submits right after the page loads and waits for the loading
 state the router prefetched; where the prefetch has not landed, `#loading` never
@@ -290,22 +303,6 @@ is fixed (defect 35: we now answer 200, byte-identical to `next start`). Its
 `describe.skip` is conditional on `__NEXT_CACHE_COMPONENTS`, which the harness does
 not set, so the screen does not remove it. **Recheck:** when #99154 lands, run it
 offline first (`scripts/e2e-offline.sh incremental-cache-path-traversal`).
-
-### `third-parties` waits on Google Tag Manager for a container that does not exist
-
-1 case in each of `third-parties` and `app-dir/third-parties/basic`. `renders GTM`
-renders `<GoogleTagManager gtmId="GTM-XYZ" />` and retries until
-`window.google_tag_manager['GTM-XYZ']` exists. Only Google's own `gtm.js` defines
-that object, and between the 2026-12-07 and 2026-12-13 scheduled runs
-`www.googletagmanager.com/gtm.js?id=GTM-XYZ` began answering 404, as it does for
-any unknown container, so the case failed both attempts on every type. The
-`script#_next-gtm` tag it waits for first does render, and the GA case, whose
-`gtag/js?id=GA-XYZ` still answers 200, passes. Nothing cdk-nextjs serves is
-involved. next.js fixed both files by stubbing Google's scripts with Playwright's
-`page.route` ([vercel/next.js#103124](https://github.com/vercel/next.js/pull/103124),
-backported to 16.4.x as [#103152](https://github.com/vercel/next.js/pull/103152)),
-after v16.4.6 and v16.5.1. **Recheck:** drop the two `suites` entries once the pin
-is a release that includes it.
 
 ## Upstream — a bug in the adapter routing library
 
@@ -434,8 +431,9 @@ the 2026-10-07 run, with no deploy error.
 
 ### An on-demand param's RSC navigation is a live render, not a prerender
 
-`app-dir/segment-cache/cached-navigations` (1 of 20, via `suites`), new in 16.4:
-`caches a fully static on-demand param for repeated navigations`. Its
+`app-dir/segment-cache/cached-navigations` (1 of 22 via `suites`, and one more
+on Regional Containers, below), new in 16.4: `caches a fully static on-demand
+param for repeated navigations`. Its
 `isNextDeploy` branch navigates to `/fully-static-params/t4` (not in
 `generateStaticParams`) and expects a repeat visit a minute later to make no
 request, because "the platform serves a completed static prerender". On Vercel,
@@ -459,6 +457,13 @@ passed on Regional Containers only because that harness URL is plain HTTP: the
 browser drops the `Secure` draft cookie there, so the page never loaded in
 draft mode.
 
+16.5 replaced that case with `does not reuse anything from a draft mode HTML
+load`, which asserts the opposite: after a draft mode load, a navigation keeps
+showing the old page until the new one streams in. For the same reason it fails
+on Regional Containers only (both attempts, 2026-12-16), where without draft mode
+the navigation reuses cached content at once. It is skipped there through
+`rules.excludeByType["regional-containers"]`; it passes on the other four types.
+
 ### A test's `env` reaches `next build`, not the deployed app
 
 Per-test `env` from `nextTestSetup({ env })` is set for `next build`, so values
@@ -466,7 +471,18 @@ inlined at build time work, but not on the deployed function or task: a
 request-time read of a non-inlined `process.env` value returns `undefined`.
 next-deploy.ts hands the deploy script the test's `env` merged into the runner's
 whole environment, so the script can't tell them apart, and forwarding it all
-would also forward the runner's AWS credentials. No file in the manifest hits this.
+would also forward the runner's AWS credentials.
+
+`app-dir/resume-data-cache` is the one file that hits it, since 16.5: its fixture
+prefixes every cache tag and fetch key with `NEXT_TEST_CACHE_TAG_PREFIX`, set
+through `nextTestSetup({ env })`. The prerender, built with it, tags
+`resume-data-cache:default:…`; the deployed app reads `undefined:…`. So the
+`fetch cache initial` case finds a second value in the resumed HTML (the resume's
+fetch key misses the prerendered one), and both `should see fresh data after
+updateTag` cases revalidate a tag nothing was cached under. Next.js's own deploy
+path passes the test's `env` as both `--build-env` and `--env`. Failed both
+attempts on every type in the 2026-12-16 re-check; the 3 cases are skipped through
+`suites`.
 
 ## CDN-inherent — excluded, acceptable
 
@@ -490,8 +506,13 @@ are `gen-delims` and not legal in a path, so CloudFront is conformant.
 
 ### Stale-while-revalidate after a tag revalidation
 
-`app-dir/resume-data-cache`, 2 of 5 (the `it.each` "should have consistent data
-between static and dynamic renders" cases; the other 3 via `suites`). Each
+Nothing in the manifest exercises this any more. It was 2 `app-dir/resume-data-cache`
+cases, the `after revalidation` ones under "should have consistent data between
+static and dynamic renders". next.js gates both out of deploy mode upstream
+(`@force-gate !deploy`, "propagation of RDC after revalidation seems very flaky in
+deploy mode"), and skips the stale assertion itself under `gate('deploy')`. The
+manifest's names for them had stopped matching any case, so the entry was
+replaced in the 16.5.2 re-check. The analysis stands for when they run again. Each
 revalidates a tag and asserts the next dynamic RSC request still returns the
 **stale** value once. cdk-nextjs is _too fresh_. Next.js tracks tag staleness in
 `tagsManifest`, an in-process `Map`
@@ -514,7 +535,7 @@ payload — the problem next.js's `cdn-cache-busting` gates out itself.
 | File                                                                    | Why                                                                                                          |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `app-dir/segment-cache/refresh`                                         | `describe.skip` upstream ("Disabled because too flaky"). "Passes" in ~5s without deploying.                  |
-| `app-dir/segment-cache/cdn-cache-busting`                               | next.js skips it under `isNextDeploy` — deploy mode gating out what cannot work behind a CDN.                |
+| `app-dir/segment-cache/cdn-cache-busting`                               | `@force-gate !deploy` upstream (was an `isNextDeploy` early return before 16.5) — it runs behind a fake CDN. |
 | `app-dir/app-fetch-deduping`                                            | Branches on `isNextStart`/`isNextDev` only; deploy mode gets `it('should skip other scenarios')`. 4s.        |
 | `cpu-profiling/cpu-profiling-dev`                                       | `if (!isNextDev) { it('skip…'); return }` _after_ `nextTestSetup` — a full 187s deploy that asserts nothing. |
 | `invalid-server-options`                                                | Calls `next()` in-process and asserts on option-validation errors. Nothing built or deployed. 3.5s.          |
