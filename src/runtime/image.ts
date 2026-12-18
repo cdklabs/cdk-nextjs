@@ -268,7 +268,9 @@ export class RuntimeImageOptimizer {
       );
     } catch (error) {
       const { statusCode, message } = resolveErrorResponse(error, ImageError);
-      if (statusCode >= 500) {
+      // An `ImageError` was logged, with its source, where it was thrown, and
+      // `next start` logs it no further.
+      if (statusCode >= 500 && !(error instanceof ImageError)) {
         console.error("Image optimization failed:", error);
       }
       sendText(res, statusCode, message);
@@ -371,6 +373,11 @@ export class RuntimeImageOptimizer {
     if (response.otherGroup !== undefined) {
       // A deployment problem, not a bad `url`: leave the route in the default
       // group, or serve the image as a file (public/ or a static import).
+      console.error(
+        "internal image source is in another functionGroups group for",
+        href,
+        response.otherGroup,
+      );
       throw new optimizer.ImageError(
         502,
         '"url" parameter is valid but its source is a route in another ' +
@@ -378,10 +385,20 @@ export class RuntimeImageOptimizer {
           "optimizer cannot fetch",
       );
     }
-    if (response.tooLarge) {
-      throw new optimizer.ImageError(
-        413,
+    // Logged as `next start` logs it, with the source; the handler doesn't
+    // log an `ImageError` again.
+    const loggedError = (status: number, ...log: unknown[]) => {
+      console.error(...log);
+      return new optimizer.ImageError(
+        status,
         '"url" parameter is valid but internal response is invalid',
+      );
+    };
+    if (response.tooLarge) {
+      throw loggedError(
+        413,
+        "internal image response exceeded maximum size for",
+        href,
       );
     }
     // `fetchInternalImage`'s redirect branch, from 16.5, step for step.
@@ -392,11 +409,11 @@ export class RuntimeImageOptimizer {
       location &&
       URL.canParse(location, INTERNAL_IMAGE_BASE_URL)
     ) {
-      // Logged by `handle`, as every 5xx is.
       if (count === 0) {
-        throw new optimizer.ImageError(
+        throw loggedError(
           508,
-          '"url" parameter is valid but internal response is invalid',
+          "internal image response had too many redirects",
+          href,
         );
       }
       let target: ReturnType<typeof validateRedirectLocation>;
@@ -406,6 +423,7 @@ export class RuntimeImageOptimizer {
         // A malformed escape (`/%E0`), which `decodeURIComponent` throws on:
         // `fetchInternalImage`'s catch answers it as this 500.
         if (!(error instanceof URIError)) throw error;
+        console.error("upstream image response failed for", href, error);
         throw new optimizer.ImageError(
           500,
           '"url" parameter is valid but upstream response is invalid',
@@ -416,11 +434,22 @@ export class RuntimeImageOptimizer {
       }
       return this.fetchSource(req, target, nextConfig, optimizer, count - 1);
     }
-    if (!response.statusCode || response.body.length === 0) {
-      throw new optimizer.ImageError(
-        400,
-        '"url" parameter is valid but internal response is invalid',
+    // A route's error page, or a placeholder it sends with a 404, is the
+    // route's answer, not an image to optimize and cache for minimumCacheTTL:
+    // a 4xx or 5xx is the optimizer's status too. `ImageError` makes anything
+    // under 400 a 500: a response with no status, and a redirect that is not
+    // followed (any, before 16.5).
+    const { statusCode } = response;
+    if (!statusCode || statusCode < 200 || statusCode > 299) {
+      throw loggedError(
+        statusCode,
+        "internal image response failed for",
+        href,
+        statusCode,
       );
+    }
+    if (response.body.length === 0) {
+      throw loggedError(400, "internal image response is empty for", href);
     }
     return {
       buffer: response.body,
@@ -439,7 +468,7 @@ export class RuntimeImageOptimizer {
  * `fetchInternalImage` does from 16.5. Told apart by an export rather than by
  * the version, which a canary does not order: `getImageOptimizerTransformOptions`
  * arrived in the same release, 16.5.0, and 16.4.x has neither. Before 16.5 a
- * redirect answers 400, as `next start` does.
+ * redirect answers 500, as `next start` does.
  */
 export function followsInternalImageRedirects(
   optimizer: Partial<
