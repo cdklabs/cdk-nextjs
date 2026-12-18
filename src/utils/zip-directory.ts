@@ -4,6 +4,8 @@ import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
 
+const SAFE_IMAGE_OPTIMIZATION_WORKER = "safe-image-optimization-worker.";
+
 /**
  * Zip `dir` with its symlinks stored *as* symlinks, which Lambda extracts as
  * such. `Code.fromAsset(dir)` can't be used for a deployment root because
@@ -72,7 +74,11 @@ export function zipDirectory(dir: string): Buffer {
         add(`${key}/`, 0o40755, Buffer.alloc(0));
         walk(key);
       } else {
-        add(key, stats.mode & 0o111 ? 0o100755 : 0o100644, readFileSync(path));
+        // Windows reports no executable bits, but Next.js spawns this worker directly.
+        const executable =
+          (stats.mode & 0o111) !== 0 ||
+          name.startsWith(SAFE_IMAGE_OPTIMIZATION_WORKER);
+        add(key, executable ? 0o100755 : 0o100644, readFileSync(path));
       }
     }
   };
