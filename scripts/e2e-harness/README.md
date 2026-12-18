@@ -458,7 +458,15 @@ again, so the app sees what it would at a custom domain mapped at the root. The
 proxy outlives each test file; `e2e-sweep.sh` stops it alongside the stack
 delete.
 
-Three things the regional deploy does that the Global one does not:
+Four things the regional deploy does that the Global one does not:
+
+- **Every method requires `x-cdk-nextjs-harness: 1`**, through a TOKEN
+  authorizer (`harnessGate` in `app.js`), and the proxy adds it. Security
+  scanners probe every REST API in the account and flag one that answers an
+  anonymous GET, which each `hrns-rf-*` stack did. A header,
+  not the example's `cdk-nextjs=1` cookie, because fixtures assert their own
+  cookies. Request the execute-api URL directly and you get a 401; go through
+  the proxy.
 
 - **The fixture's `basePath` becomes the construct's `basePath` prop.** Synth
   would derive the same resource path, but it would also warn that the app's

@@ -20,6 +20,10 @@
  * custom domain — which is the setup `examples/regional-functions/README.md`
  * recommends for production.
  *
+ * Every request also gets `x-cdk-nextjs-harness: 1`, the header the API's
+ * authorizer requires (`harnessGate` in app.js), so the API itself answers
+ * anyone but this proxy with a 401.
+ *
  * The response goes back unchanged except for `Location`: an absolute one naming
  * the target, or this origin over `https`, is rewritten to this origin, so the harness follows redirects here
  * rather than to a URL whose stage it would then strip. Bodies stream both ways,
@@ -42,6 +46,10 @@ const target = new URL(targetArg);
 const stagePrefix = target.pathname.replace(/\/+$/, "");
 const targetOrigin = `${target.protocol}//${target.host}`;
 const send = target.protocol === "https:" ? httpsRequest : httpRequest;
+
+/** What `harnessGate` in app.js admits; keep the two in step. */
+const GATE_HEADER = "x-cdk-nextjs-harness";
+const GATE_TOKEN = "1";
 
 /** Hop-by-hop headers (RFC 9110 §7.6.1), which a proxy must not forward. */
 const HOP_BY_HOP = new Set([
@@ -82,6 +90,9 @@ const server = createServer((req, res) => {
   // local front door, and why such a test failing here is not a product defect.
   headers.host = target.host;
   headers["x-forwarded-host"] = localHost(req);
+  // The REST API answers 401 without it: see `harnessGate` in app.js, which
+  // holds the same name and value.
+  headers[GATE_HEADER] = GATE_TOKEN;
 
   const upstream = send(
     {
