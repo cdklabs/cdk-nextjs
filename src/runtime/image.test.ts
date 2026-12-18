@@ -23,6 +23,7 @@ import {
   ImageOptimizerOptions,
   newImageResponseCache,
   RuntimeImageOptimizer,
+  transformOptionsFor,
 } from "./image";
 import { AdapterManifest } from "./manifest";
 import { useNextFrom } from "./next-modules";
@@ -582,5 +583,40 @@ describe("RuntimeImageOptimizer cache", () => {
     } finally {
       MapCacheHandler.prototype.set = set;
     }
+  });
+});
+
+describe("transformOptionsFor", () => {
+  const nextConfig = {
+    experimental: { imgOptMaxInputPixels: 1234, imgOptTimeoutInSeconds: 3 },
+    images: { dangerouslyAllowSVG: true, minimumCacheTTL: 99 },
+  } as unknown as Parameters<typeof transformOptionsFor>[1];
+
+  it("flattens the config for a next that exports the 16.5 helper", () => {
+    const actual = jest.requireActual<
+      typeof import("next/dist/server/image-optimizer.js")
+    >("next/dist/server/image-optimizer.js");
+    expect(transformOptionsFor(actual, nextConfig)).toMatchObject({
+      dangerouslyAllowSVG: true,
+      minimumCacheTTL: 99,
+      maxInputPixels: 1234,
+      timeoutInSeconds: 3,
+    });
+  });
+
+  it("passes the config-shaped object to a next before 16.5", () => {
+    expect(transformOptionsFor({}, nextConfig)).toEqual({
+      experimental: nextConfig.experimental,
+      images: { dangerouslyAllowSVG: true, minimumCacheTTL: 99 },
+    });
+  });
+
+  it("hands imageOptimizer the flattened options", async () => {
+    await request("/a.png", {
+      via: optimizerFor({ images: { minimumCacheTTL: 42 } }),
+    });
+    expect((imageOptimizer as jest.Mock).mock.lastCall[2]).toMatchObject({
+      minimumCacheTTL: 42,
+    });
   });
 });

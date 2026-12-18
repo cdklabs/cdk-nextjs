@@ -1,13 +1,13 @@
 # Next.js private APIs
 
-The first [design principle](../README.md#design-principles) of cdk-nextjs is to integrate through Next.js's official interfaces, meaning the [Deployment Adapter API](https://nextjs.org/docs/app/guides/deployment-adapters) and [`@next/routing`](https://www.npmjs.com/package/@next/routing), and not through Next.js internals. This page lists every place cdk-nextjs still depends on something Next.js doesn't document, why, and what would let us remove it. It is the code that breaks first on a Next.js upgrade, which is why `@next/routing` is exact-pinned and `next`'s minimum is bumped with it.
+The first [design principle](../README.md#design-principles) of cdk-nextjs is to integrate through Next.js's official interfaces, meaning the [Deployment Adapter API](https://nextjs.org/docs/app/guides/deployment-adapters) and [`@next/routing`](https://www.npmjs.com/package/@next/routing), and not through Next.js internals. This page lists every place cdk-nextjs still depends on something Next.js doesn't document, why, and what would let us remove it. It is the code that breaks first on a Next.js upgrade, which is why `@next/routing` is exact-pinned to the `next` the repo tests with, and moves with it.
 
 Keep it short and current:
 
 - Use a public interface wherever one exists.
 - A PR that adds a private dependency adds it here and says why. A PR that removes one deletes its entry.
 
-Written against Next.js **16.4.6**.
+Written against Next.js **16.5.2**.
 
 ## What is public
 
@@ -26,6 +26,7 @@ These break if Next.js moves or renames a file, even in a patch release.
 
 - **Image optimization rebuilt from internals.** `src/runtime/image.ts` and `image-utils.ts` replay `next start`'s `handleNextImageRequest` step by step. They use:
   - `ImageOptimizerCache`, `imageOptimizer`, `fetchExternalImage`, `sendResponse` and `ImageError` from `server/image-optimizer.js`
+  - `getImageOptimizerTransformOptions` from the same file, from 16.5, when `imageOptimizer`'s third argument became a flat `ImageOptimizerTransformOptions`. Before 16.5 it took `experimental` and `images` off a config-shaped object, and we tell the two apart by whether the helper is exported.
   - `ResponseCache` from `server/response-cache`, with an internal options bag. Its constructor signature changed in 16.3.8, and we tell the two versions apart by matching an error message.
   - The undocumented constructor args of the app's `cacheHandler` (`_requestHeaders`, `revalidatedTags`, …)
 
