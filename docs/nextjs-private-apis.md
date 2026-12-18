@@ -1,13 +1,13 @@
 # Next.js private APIs
 
-The first [design principle](../README.md#design-principles) of cdk-nextjs is to integrate through Next.js's official interfaces, meaning the [Deployment Adapter API](https://nextjs.org/docs/app/guides/deployment-adapters) and [`@next/routing`](https://www.npmjs.com/package/@next/routing), and not through Next.js internals. This page lists every place cdk-nextjs still depends on something Next.js doesn't document, why, and what would let us remove it. It is the code that breaks first on a Next.js upgrade, which is why `@next/routing` is exact-pinned and `next`'s minimum is bumped with it.
+The first [design principle](../README.md#design-principles) of cdk-nextjs is to integrate through Next.js's official interfaces, meaning the [Deployment Adapter API](https://nextjs.org/docs/app/guides/deployment-adapters) and [`@next/routing`](https://www.npmjs.com/package/@next/routing), and not through Next.js internals. This page lists every place cdk-nextjs still depends on something Next.js doesn't document, why, and what would let us remove it. It is the code that breaks first on a Next.js upgrade, which is why `@next/routing` is exact-pinned to the `next` the repo tests with, and moves with it.
 
 Keep it short and current:
 
 - Use a public interface wherever one exists.
 - A PR that adds a private dependency adds it here and says why. A PR that removes one deletes its entry.
 
-Written against Next.js **16.4.6**.
+Written against Next.js **16.5.2**.
 
 ## What is public
 
@@ -26,6 +26,8 @@ These break if Next.js moves or renames a file, even in a patch release.
 
 - **Image optimization rebuilt from internals.** `src/runtime/image.ts` and `image-utils.ts` replay `next start`'s `handleNextImageRequest` step by step. They use:
   - `ImageOptimizerCache`, `imageOptimizer`, `fetchExternalImage`, `sendResponse` and `ImageError` from `server/image-optimizer.js`
+  - `getImageOptimizerTransformOptions` from the same file, from 16.5, when `imageOptimizer`'s third argument became a flat `ImageOptimizerTransformOptions`. Before 16.5 it took `experimental` and `images` off a config-shaped object, and we tell the two apart by whether the helper is exported.
+  - From 16.5, `fetchInternalImage`'s redirect handling, restated (see §4) because the function takes Next's own request handler. We tell 16.5 from 16.4 by the `getImageOptimizerTransformOptions` export, which shipped in the same release (16.4.x has neither), rather than by the version, which canaries don't order.
   - `ResponseCache` from `server/response-cache`, with an internal options bag. Its constructor signature changed in 16.3.8, and we tell the two versions apart by matching an error message.
   - The undocumented constructor args of the app's `cacheHandler` (`_requestHeaders`, `revalidatedTags`, …)
 
@@ -99,6 +101,7 @@ We copy these because `@next/routing` or the entrypoints leave them to the host.
 - Repeated-slash 308 (`normalizeRepeatedSlashes`), both at runtime and in a CloudFront Function, because OAC signs the raw path.
 - `@next/routing` gaps: `trailingSlash` variants, the i18n root, redirect-location normalization, `headers()` and `requestHeaders` dropped when middleware responds, and `x-middleware-rewrite` echoed back in response headers.
 - Error page ladder (`_not-found` → `/404` → `/500` → `/_error`) and forced statuses. _Upstream:_ document what the adapter is responsible for on errors.
+- `fetchInternalImage`'s redirect branch (16.5+), in `fetchLocal`: up to `images.maximumRedirects` hops, a 508 past them, and its unexported helpers `validateUrlParam` in redirect mode (`validateRedirectLocation`, which skips `localPatterns`/`remotePatterns` as Next does), `isRedirectStatus` and `INTERNAL_IMAGE_BASE_URL`. A relative target looks in S3 before the routes, standing in for `handleRequest` serving a public file first. An absolute target goes through the real `fetchExternalImage`, which keeps its private-IP check.
 - Header lists `FORBIDDEN_HEADERS`, `ipcForbiddenHeaders` and `NON_HTML_SEC_FETCH_DESTS`, and the helpers `removePathPrefix`, `formatDynamicImportPath` and `extractEtag`.
 - Static-file 405 and the `send` 400/412/416 mapping. The accept/throw rule from `NextServer#revalidate`.
 - Pages Router `/index` → `/` (minimal-mode `x-matched-path` rewrite).

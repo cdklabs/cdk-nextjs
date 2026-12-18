@@ -10,9 +10,21 @@
  */
 const { App, CfnOutput, Duration, Stack } = require("aws-cdk-lib");
 const {
+  AuthorizationType,
+  IdentitySource,
+  TokenAuthorizer,
+} = require("aws-cdk-lib/aws-apigateway");
+const {
   CfnVPCBlockPublicAccessExclusion,
   Vpc,
 } = require("aws-cdk-lib/aws-ec2");
+const {
+  Architecture,
+  Code,
+  Function: LambdaFunction,
+  Runtime,
+  RuntimeFamily,
+} = require("aws-cdk-lib/aws-lambda");
 const {
   NextjsGlobalContainers,
   NextjsGlobalFunctions,
@@ -103,9 +115,63 @@ function fixtureBasePath(dir) {
   return config.basePath || undefined;
 }
 
+/**
+ * The header and value `stage-proxy.mjs` adds to every request, and the only
+ * thing the REST API admits. Keep the two in step.
+ */
+const GATE_HEADER = "x-cdk-nextjs-harness";
+const GATE_TOKEN = "1";
+
+/**
+ * A TOKEN authorizer on `GATE_HEADER`, so the API answers 401 to anyone but
+ * `stage-proxy.mjs`. Security scanners probe every REST API in the account and
+ * flag one that answers an anonymous GET, which each `hrns-rf-*` stack did. It
+ * is not real authentication: the value is in this file. It only keeps
+ * scanners off.
+ *
+ * A header rather than the `cdk-nextjs=1` cookie `examples/regional-functions`
+ * uses: a cookie would reach the app, and fixtures read and assert their own
+ * cookies. API Gateway answers a request without the header 401 before the
+ * Lambda runs, and caches the allow by token, for the whole stage.
+ */
+function harnessGate(scope) {
+  const handler = new LambdaFunction(scope, "HarnessGateFn", {
+    // A string rather than `Runtime.NODEJS_26_X`, as in src/lambda-runtime.ts,
+    // which CDK only lets take inline code when told it can.
+    runtime: new Runtime("nodejs26.x", RuntimeFamily.NODEJS, {
+      supportsInlineCode: true,
+    }),
+    architecture: Architecture.ARM_64,
+    handler: "index.handler",
+    environment: { GATE_TOKEN },
+    code: Code.fromInline(`
+exports.handler = async (event) => {
+  if (event.authorizationToken !== process.env.GATE_TOKEN) {
+    throw new Error("Unauthorized"); // API Gateway answers 401
+  }
+  // The whole stage, not event.methodArn: the cached allow is reused on every route.
+  const [apiArn, stage] = event.methodArn.split("/");
+  return {
+    principalId: "harness",
+    policyDocument: {
+      Version: "2012-10-17",
+      Statement: [
+        { Action: "execute-api:Invoke", Effect: "Allow", Resource: \`\${apiArn}/\${stage}/*\` },
+      ],
+    },
+  };
+};`),
+  });
+  return new TokenAuthorizer(scope, "HarnessGate", {
+    handler,
+    identitySource: IdentitySource.header(GATE_HEADER),
+  });
+}
+
 class RegionalHarnessStack extends Stack {
   constructor(scope, id, props) {
     super(scope, id, props);
+    const authorizer = harnessGate(this);
     const nextjs = new NextjsRegionalFunctions(this, "Nextjs", {
       ...COMMON_PROPS,
       // The fixture's own `basePath`, as the prop. `resolveBasePath` would derive
@@ -121,6 +187,11 @@ class RegionalHarnessStack extends Stack {
             // One `AWS::ApiGateway::Account` per region, and it is not ours to
             // own from a test stack.
             cloudWatchRole: false,
+            // Inherited by every method, the S3 static routes included.
+            defaultMethodOptions: {
+              authorizer,
+              authorizationType: AuthorizationType.CUSTOM,
+            },
           },
         },
         nextjsPostDeploy: PINNED_POST_DEPLOY,
