@@ -54,6 +54,18 @@ describe("zipDirectory", () => {
     expect(lstatSync(join(out, "x", "empty")).isDirectory()).toBe(true);
   });
 
+  it("marks safe-image-optimization workers executable on every host", () => {
+    const root = mkdtempSync(join(tmpdir(), "cdk-nextjs-worker-"));
+    // Windows has no executable bits, so stat reports 0644 for a staged worker.
+    const worker = "safe-image-optimization-worker.linux-x64-gnu";
+    writeFileSync(join(root, worker), "#!/bin/sh\n", { mode: 0o644 });
+    const out = mkdtempSync(join(tmpdir(), "cdk-nextjs-worker-unzip-"));
+    writeFileSync(join(out, "root.zip"), zipDirectory(root));
+    execFileSync("unzip", ["-q", "root.zip", "-d", "x"], { cwd: out });
+    // eslint-disable-next-line no-bitwise
+    expect(lstatSync(join(out, "x", worker)).mode & 0o111).toBeTruthy();
+  });
+
   it("is deterministic, so the asset hash only moves with the contents", () => {
     const root = makeTree();
     const first = zipDirectory(root);
