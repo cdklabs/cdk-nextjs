@@ -124,10 +124,10 @@ const GATE_TOKEN = "1";
 
 /**
  * A TOKEN authorizer on `GATE_HEADER`, so the API answers 401 to anyone but
- * `stage-proxy.mjs`. DyePack's APIGAuthenticationCheck probes every REST API in
- * the account and files a ticket against one that answers an anonymous GET
- * (it did, for each `hrns-rf-*` stack, in December 2026). It is not real
- * authentication: the value is in this file. It only keeps scanners off.
+ * `stage-proxy.mjs`. Security scanners probe every REST API in the account and
+ * flag one that answers an anonymous GET, which each `hrns-rf-*` stack did. It
+ * is not real authentication: the value is in this file. It only keeps
+ * scanners off.
  *
  * A header rather than the `cdk-nextjs=1` cookie `examples/regional-functions`
  * uses: a cookie would reach the app, and fixtures read and assert their own

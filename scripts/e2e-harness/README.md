@@ -461,9 +461,9 @@ delete.
 Four things the regional deploy does that the Global one does not:
 
 - **Every method requires `x-cdk-nextjs-harness: 1`**, through a TOKEN
-  authorizer (`harnessGate` in `app.js`), and the proxy adds it. DyePack probes
-  every REST API in the account and files a ticket against one that answers an
-  anonymous GET, which each `hrns-rf-*` stack did until December 2026. A header,
+  authorizer (`harnessGate` in `app.js`), and the proxy adds it. Security
+  scanners probe every REST API in the account and flag one that answers an
+  anonymous GET, which each `hrns-rf-*` stack did. A header,
   not the example's `cdk-nextjs=1` cookie, because fixtures assert their own
   cookies. Request the execute-api URL directly and you get a 401; go through
   the proxy.
