@@ -20,10 +20,12 @@ import { ShimIncomingMessage } from "./http/request";
 import { ResponseHead, ShimServerResponse } from "./http/response";
 import { pipeToSink } from "./http/sink";
 import {
+  followsInternalImageRedirects,
   ImageOptimizerOptions,
   newImageResponseCache,
   RuntimeImageOptimizer,
   transformOptionsFor,
+  validateRedirectLocation,
 } from "./image";
 import { AdapterManifest } from "./manifest";
 import { useNextFrom } from "./next-modules";
@@ -435,14 +437,94 @@ describe("RuntimeImageOptimizer sources", () => {
   });
 
   it("answers 400 when the route sends no body", async () => {
+    const error = jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { head } = await request("/api/avatar?id=42", {
+        via: withS3Miss(async () => ({
+          statusCode: 200,
+          headers: {},
+          body: Buffer.alloc(0),
+        })),
+      });
+      expect(head.statusCode).toBe(400);
+      expect(error.mock.calls).toEqual([
+        ["internal image response is empty for", "/api/avatar?id=42"],
+      ]);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  // `next start`'s `fetchInternalImage` throws an `ImageError` with the
+  // route's own status for anything outside 2xx, so a placeholder sent with a
+  // 404 is not optimized, and not cached as a 200 for minimumCacheTTL.
+  // `ImageError` turns a status under 400 into a 500.
+  it.each([
+    [
+      "a 404 with a placeholder image",
+      404,
+      "image/png",
+      "placeholder-png",
+      404,
+    ],
+    ["a 404 error page", 404, "text/html", "<h1>Not Found</h1>", 404],
+    ["a 500", 500, "image/png", "error-png", 500],
+    // 16.4's answer; 16.5 follows a same-app redirect, which cdk-nextjs doesn't yet.
+    ["a redirect, which is not followed", 307, "text/plain", "/elsewhere", 500],
+    ["a response with no status", 0, "image/png", "never-sent", 500],
+  ])(
+    "answers %s as next start does",
+    async (_name, statusCode, contentType, body, expected) => {
+      // Logged with the source and the route's status, as `next start` does.
+      const error = jest.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const fetchInternal = jest.fn(async () => ({
+          statusCode,
+          headers: { "content-type": contentType },
+          body: Buffer.from(body),
+        }));
+        const via = withS3Miss(fetchInternal);
+        const first = await request("/api/avatar?id=gone", { via });
+        expect(first.head.statusCode).toBe(expected);
+        expect(first.body).toMatch(/"url" parameter is valid/);
+        expect(MapCacheHandler.entries.size).toBe(0);
+
+        // Not cached either: asked again, the route is asked again.
+        const second = await request("/api/avatar?id=gone", { via });
+        expect(second.head.statusCode).toBe(expected);
+        expect(fetchInternal).toHaveBeenCalledTimes(2);
+        // Once per request, with the source, as `next start` logs it.
+        expect(error.mock.calls).toEqual([
+          [
+            "internal image response failed for",
+            "/api/avatar?id=gone",
+            statusCode,
+          ],
+          [
+            "internal image response failed for",
+            "/api/avatar?id=gone",
+            statusCode,
+          ],
+        ]);
+        expect(imageOptimizer).not.toHaveBeenCalled();
+      } finally {
+        error.mockRestore();
+      }
+    },
+  );
+
+  it("optimizes any 2xx from the route", async () => {
     const { head } = await request("/api/avatar?id=42", {
       via: withS3Miss(async () => ({
-        statusCode: 404,
-        headers: {},
-        body: Buffer.alloc(0),
+        statusCode: 203,
+        headers: { "content-type": "image/png" },
+        body: Buffer.from("route-bytes"),
       })),
     });
-    expect(head.statusCode).toBe(400);
+    expect(head.statusCode).toBe(200);
+    expect((imageOptimizer as jest.Mock).mock.lastCall[0]).toMatchObject({
+      buffer: Buffer.from("route-bytes"),
+    });
   });
 
   it("answers an explicit 502 for a source served by another functionGroups group", async () => {
@@ -459,6 +541,14 @@ describe("RuntimeImageOptimizer sources", () => {
       expect(head.statusCode).toBe(502);
       expect(body).toMatch(/another functionGroups group/);
       expect(imageOptimizer).not.toHaveBeenCalled();
+      // Logged once, where it is thrown.
+      expect(error.mock.calls).toEqual([
+        [
+          "internal image source is in another functionGroups group for",
+          "/api/avatar?id=42",
+          "avatars",
+        ],
+      ]);
     } finally {
       error.mockRestore();
     }
@@ -467,16 +557,24 @@ describe("RuntimeImageOptimizer sources", () => {
   // `images.maximumResponseBody`, which `next start` enforces on local
   // sources too: past it, the source is not read into memory.
   it("answers 413 for a route response over maximumResponseBody", async () => {
-    const { head } = await request("/api/export", {
-      via: withS3Miss(async () => ({
-        statusCode: 0,
-        headers: {},
-        body: Buffer.alloc(0),
-        tooLarge: true,
-      })),
-    });
-    expect(head.statusCode).toBe(413);
-    expect(imageOptimizer).not.toHaveBeenCalled();
+    const error = jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { head } = await request("/api/export", {
+        via: withS3Miss(async () => ({
+          statusCode: 0,
+          headers: {},
+          body: Buffer.alloc(0),
+          tooLarge: true,
+        })),
+      });
+      expect(head.statusCode).toBe(413);
+      expect(imageOptimizer).not.toHaveBeenCalled();
+      expect(error.mock.calls).toEqual([
+        ["internal image response exceeded maximum size for", "/api/export"],
+      ]);
+    } finally {
+      error.mockRestore();
+    }
   });
 
   it("answers 413 for an S3 object over maximumResponseBody", async () => {
@@ -493,6 +591,252 @@ describe("RuntimeImageOptimizer sources", () => {
     });
     expect(head.statusCode).toBe(413);
     expect(imageOptimizer).not.toHaveBeenCalled();
+  });
+});
+
+// `fetchInternalImage` follows a route's redirect from Next.js 16.5:
+// `<Image src="/api/avatar/42">`, whose route redirects to the image.
+describe("RuntimeImageOptimizer internal redirects", () => {
+  const optimizerModule = jest.requireMock<
+    typeof import("next/dist/server/image-optimizer.js")
+  >("next/dist/server/image-optimizer.js");
+  const UPSTREAM = {
+    buffer: Buffer.from("cdn-bytes"),
+    contentType: "image/png",
+    cacheControl: "public, max-age=60",
+    etag: "cdn",
+  };
+
+  function redirectTo(location: string, statusCode = 307) {
+    return {
+      statusCode,
+      headers: { location, "content-type": "text/plain; charset=utf-8" },
+      body: Buffer.from(location),
+    };
+  }
+
+  const routeImage = {
+    statusCode: 200,
+    headers: { "content-type": "image/png" },
+    body: Buffer.from("route-bytes"),
+  };
+
+  /** S3 has no file for any source, so each one goes to the routes. */
+  function viaRoutes(
+    fetchInternal: ImageOptimizerOptions["fetchInternal"],
+    images?: Record<string, unknown>,
+  ): RuntimeImageOptimizer {
+    return optimizerFor({ bucket: "", fetchInternal, images });
+  }
+
+  let error: jest.SpyInstance;
+  beforeEach(() => {
+    error = jest.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    error.mockRestore();
+    jest.restoreAllMocks();
+  });
+
+  it.each([301, 302, 303, 307, 308])(
+    "follows a %i to a relative target back through the app",
+    async (status) => {
+      const fetchInternal = jest
+        .fn()
+        .mockResolvedValueOnce(redirectTo("/avatars/42.png", status))
+        .mockResolvedValueOnce(routeImage);
+      const { head } = await request("/api/avatar/42", {
+        via: viaRoutes(fetchInternal),
+      });
+      expect(head.statusCode).toBe(200);
+      expect(fetchInternal).toHaveBeenCalledTimes(2);
+      expect(fetchInternal.mock.calls[1][0]).toBe("/avatars/42.png");
+      expect((imageOptimizer as jest.Mock).mock.lastCall[0]).toMatchObject({
+        buffer: Buffer.from("route-bytes"),
+      });
+    },
+  );
+
+  // As `next start` serves a file before a route, the target is looked up in
+  // S3 first.
+  it("looks a relative target up in S3 first", async () => {
+    const send = jest
+      .fn()
+      .mockRejectedValueOnce(
+        Object.assign(new Error("missing"), { name: "NoSuchKey" }),
+      )
+      .mockResolvedValueOnce({
+        Body: [Buffer.from("s3-bytes")],
+        ContentType: "image/png",
+      });
+    const fetchInternal = jest
+      .fn()
+      .mockResolvedValueOnce(redirectTo("/avatars/42.png"));
+    const { head } = await request("/api/avatar/42", {
+      via: optimizerFor({ fetchInternal, s3: { send } as unknown as S3Client }),
+    });
+    expect(head.statusCode).toBe(200);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(fetchInternal).toHaveBeenCalledTimes(1);
+    expect((imageOptimizer as jest.Mock).mock.lastCall[0]).toMatchObject({
+      buffer: Buffer.from("s3-bytes"),
+    });
+  });
+
+  // Not checked against `remotePatterns`, as in Next.js: the route chose the
+  // target. `fetchExternalImage` still refuses a private address.
+  it("fetches an absolute target as next start does, with a hop spent", async () => {
+    const fetchExternalImage = jest
+      .spyOn(optimizerModule, "fetchExternalImage")
+      .mockResolvedValue(UPSTREAM);
+    const { head } = await request("/api/avatar/42", {
+      via: viaRoutes(
+        jest
+          .fn()
+          .mockResolvedValueOnce(redirectTo("https://cdn.example.test/42.png")),
+      ),
+    });
+    expect(head.statusCode).toBe(200);
+    expect(fetchExternalImage).toHaveBeenCalledWith(
+      "https://cdn.example.test/42.png",
+      imageConfigDefault.dangerouslyAllowLocalIP,
+      imageConfigDefault.maximumResponseBody,
+      imageConfigDefault.maximumRedirects - 1,
+    );
+    expect((imageOptimizer as jest.Mock).mock.lastCall[0]).toMatchObject(
+      UPSTREAM,
+    );
+  });
+
+  it("refuses an absolute target at a private address", async () => {
+    const { head, body } = await request("/api/avatar/42", {
+      via: viaRoutes(
+        jest
+          .fn()
+          .mockResolvedValueOnce(
+            redirectTo("http://169.254.169.254/latest/meta-data/"),
+          ),
+      ),
+    });
+    expect(head.statusCode).toBe(400);
+    expect(body).toBe('"url" parameter is not allowed');
+    expect(imageOptimizer).not.toHaveBeenCalled();
+  });
+
+  it("answers 508 past images.maximumRedirects", async () => {
+    const fetchInternal = jest.fn(async () => redirectTo("/api/loop"));
+    const { head, body } = await request("/api/loop", {
+      via: viaRoutes(fetchInternal, { maximumRedirects: 2 }),
+    });
+    expect(head.statusCode).toBe(508);
+    expect(body).toBe(
+      '"url" parameter is valid but internal response is invalid',
+    );
+    // The source, then two redirects followed, and the third refused.
+    expect(fetchInternal).toHaveBeenCalledTimes(3);
+    expect(imageOptimizer).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a recursive target", "/_next/image?url=%2Fa.png&w=64&q=75", "recursive"],
+    [
+      "a protocol-relative target",
+      "//evil.example.test/x.png",
+      "protocol-relative",
+    ],
+    ["a non-http target", "ftp://files.example.test/x.png", "invalid"],
+    ["a path-relative target", "x.png", "invalid"],
+  ])("answers 400 for %s", async (_name, location, message) => {
+    const fetchInternal = jest.fn().mockResolvedValueOnce(redirectTo(location));
+    const { head, body } = await request("/api/avatar/42", {
+      via: viaRoutes(fetchInternal),
+    });
+    expect(head.statusCode).toBe(400);
+    expect(body).toMatch(message);
+    expect(fetchInternal).toHaveBeenCalledTimes(1);
+    expect(imageOptimizer).not.toHaveBeenCalled();
+  });
+
+  // `decodeURIComponent` throws on it, which `fetchInternalImage` answers so.
+  it("answers 500 for a target with a malformed escape", async () => {
+    const { head, body } = await request("/api/avatar/42", {
+      via: viaRoutes(jest.fn().mockResolvedValueOnce(redirectTo("/%E0%A4%A"))),
+    });
+    expect(head.statusCode).toBe(500);
+    expect(body).toBe(
+      '"url" parameter is valid but upstream response is invalid',
+    );
+  });
+
+  // Next.js 16.4 has no redirect branch: a redirect is outside 2xx, which
+  // `ImageError` answers as a 500, without optimizing its body.
+  it("does not follow a redirect for a next before 16.5", async () => {
+    const helper = optimizerModule.getImageOptimizerTransformOptions;
+    (
+      optimizerModule as { getImageOptimizerTransformOptions?: unknown }
+    ).getImageOptimizerTransformOptions = undefined;
+    const logged = jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const fetchInternal = jest
+        .fn()
+        .mockResolvedValueOnce(redirectTo("/avatars/42.png"));
+      const { head } = await request("/api/avatar/42", {
+        via: viaRoutes(fetchInternal),
+      });
+      expect(head.statusCode).toBe(500);
+      expect(fetchInternal).toHaveBeenCalledTimes(1);
+      expect(imageOptimizer).not.toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+      (
+        optimizerModule as { getImageOptimizerTransformOptions?: unknown }
+      ).getImageOptimizerTransformOptions = helper;
+    }
+  });
+});
+
+describe("followsInternalImageRedirects", () => {
+  it("is on for the next installed here (16.5) and off before 16.5", () => {
+    expect(
+      followsInternalImageRedirects(
+        jest.requireActual("next/dist/server/image-optimizer.js"),
+      ),
+    ).toBe(true);
+    expect(followsInternalImageRedirects({})).toBe(false);
+  });
+});
+
+describe("validateRedirectLocation", () => {
+  it.each([
+    ["a path", "/a.png?w=1", { href: "/a.png?w=1", isAbsolute: false }],
+    [
+      "a url, normalized",
+      "https://cdn.example.test/a b.png",
+      { href: "https://cdn.example.test/a%20b.png", isAbsolute: true },
+    ],
+    [
+      "an encoded /_next/image",
+      "/x/%5Fnext/image",
+      { errorMessage: '"url" parameter cannot be recursive' },
+    ],
+    [
+      "/_next/image/",
+      "/_next/image/",
+      { errorMessage: '"url" parameter cannot be recursive' },
+    ],
+    [
+      "a path over 3072 characters",
+      `/${"a".repeat(3072)}`,
+      { errorMessage: '"url" parameter is too long' },
+    ],
+    [
+      "a javascript: url",
+      "javascript:alert(1)",
+      { errorMessage: '"url" parameter is invalid' },
+    ],
+    ["nothing", "", { errorMessage: '"url" parameter is required' }],
+  ])("%s", (_name, location, expected) => {
+    expect(validateRedirectLocation(location)).toEqual(expected);
   });
 });
 
