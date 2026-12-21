@@ -56,7 +56,7 @@ describe("zipDirectory", () => {
 
   it("marks safe-image-optimization workers executable on every host", () => {
     const root = mkdtempSync(join(tmpdir(), "cdk-nextjs-worker-"));
-    // Windows has no executable bits, so stat reports 0644 for a staged worker.
+    // Windows has no executable bits (stat reports 0666), so a staged worker has none.
     const worker = "safe-image-optimization-worker.linux-x64-gnu";
     writeFileSync(join(root, worker), "#!/bin/sh\n", { mode: 0o644 });
     const out = mkdtempSync(join(tmpdir(), "cdk-nextjs-worker-unzip-"));
