@@ -88,6 +88,24 @@ class AwsGitHubActionRole extends Stack {
         conditions: harnessTag,
       }),
     );
+    // `e2e-sweep.sh` empties a DELETE_FAILED stack's buckets before retrying its
+    // delete (`empty_stack_buckets`): objects written after the buckets'
+    // `autoDeleteObjects` ran keep them, and the stack, from ever deleting.
+    // CloudFormation names each bucket `<stack name, lowercased>-...`. S3 has no
+    // resource tags in IAM conditions for these actions, so the name prefix
+    // alone scopes them.
+    role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ["s3:ListBucket"],
+        resources: [`arn:${this.partition}:s3:::${HARNESS_STACK_PREFIX}*`],
+      }),
+    );
+    role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ["s3:DeleteObject"],
+        resources: [`arn:${this.partition}:s3:::${HARNESS_STACK_PREFIX}*/*`],
+      }),
+    );
     // A harness stack is deployed through the bootstrap's CloudFormation
     // execution role, and CloudFormation deletes it with that role, which it
     // checks the caller may pass.
