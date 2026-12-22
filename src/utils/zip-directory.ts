@@ -4,6 +4,8 @@ import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
 
+const SAFE_IMAGE_OPTIMIZATION_WORKER_PREFIX = "safe-image-optimization-worker.";
+
 /**
  * Zip `dir` with its symlinks stored *as* symlinks, which Lambda extracts as
  * such. `Code.fromAsset(dir)` can't be used for a deployment root because
@@ -14,7 +16,9 @@ import { crc32, deflateRawSync } from "node:zlib";
  * a Containers image (`COPY` preserves them too).
  *
  * Deterministic — entries sorted, timestamps fixed, modes normalized — so the
- * asset hash only changes when the contents do.
+ * asset hash only changes when the contents do. `@next/safe-image-optimization`'s
+ * worker is stored executable whatever its mode on disk, since Next.js spawns
+ * it and a Windows host reports no executable bits.
  */
 export function zipDirectory(dir: string): Buffer {
   const chunks: Buffer[] = [];
@@ -72,7 +76,11 @@ export function zipDirectory(dir: string): Buffer {
         add(`${key}/`, 0o40755, Buffer.alloc(0));
         walk(key);
       } else {
-        add(key, stats.mode & 0o111 ? 0o100755 : 0o100644, readFileSync(path));
+        // Windows reports no executable bits, but Next.js spawns this worker directly.
+        const executable =
+          (stats.mode & 0o111) !== 0 ||
+          name.startsWith(SAFE_IMAGE_OPTIMIZATION_WORKER_PREFIX);
+        add(key, executable ? 0o100755 : 0o100644, readFileSync(path));
       }
     }
   };
