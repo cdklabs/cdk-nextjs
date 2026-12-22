@@ -955,7 +955,9 @@ describe("findForeignNativePackages", () => {
       );
       writeAddon(worker, "win32");
       chmodSync(worker, 0o644);
+      // Its foreign addon would name it, but its own executable is read too.
       pkg("node_modules/ok");
+      writeAddon(join(dir, "node_modules/ok/a.node"), "darwin");
       const own = join(dir, "node_modules/ok/bin/tool");
       writeAddon(own, "linux-arm64");
       chmodSync(own, 0o644);
