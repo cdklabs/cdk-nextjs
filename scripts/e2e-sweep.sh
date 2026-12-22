@@ -17,7 +17,7 @@
 # `--wait` blocks until every delete finishes and exits non-zero if any ends in
 # DELETE_FAILED, so a caller that deploys into the same name next (a CI shard)
 # never starts while the old stack is still DELETE_IN_PROGRESS. A delete that
-# ends in DELETE_FAILED is retried once, after emptying the stack's buckets.
+# fails on a bucket is retried once, after emptying the stack's buckets.
 #
 # `--stack NAME` (or `--shared`) narrows the sweep to one stack by name and drops
 # the age floor. That is the *only* safe way to delete a stack minutes after
@@ -232,16 +232,20 @@ settled_status() {
 # markers, so every version and delete marker goes. A bucket that is already
 # gone is skipped.
 #
-# The writes that left the bucket full can still be landing: a BucketDeployment
-# Lambda runs for up to 15 minutes. So it empties in passes 30 seconds apart,
-# until one finds nothing, bounded at 10; a delete that still fails after that
-# is left to the next sweep.
+# The writes that left the bucket full can still be landing, but only into a
+# stack named here (`--shared`, `--stack`) minutes after its run: a
+# BucketDeployment Lambda runs for up to 15 minutes. So a named stack's buckets
+# are emptied in up to 10 passes 30 seconds apart, until one finds nothing; one
+# still being written to after that fails, leaving the stack to the next sweep.
+# An account-wide sweep only reaches stacks idle for HARNESS_SWEEP_MAX_AGE_HOURS,
+# so it makes one pass.
 empty_stack_buckets() {
-  local stack="$1" buckets bucket count total pass
+  local stack="$1" passes=1 buckets bucket count total pass
+  [ -z "$ONLY_STACK" ] || passes=10
   buckets="$(aws cloudformation list-stack-resources --stack-name "$stack" \
     --query "StackResourceSummaries[?ResourceType=='AWS::S3::Bucket' && ResourceStatus!='DELETE_COMPLETE'].PhysicalResourceId" \
     --output text)" || return 1
-  for pass in $(seq 1 10); do
+  for pass in $(seq 1 "$passes"); do
     total=0
     for bucket in $buckets; do
       [ "$bucket" != "None" ] || continue
@@ -251,10 +255,13 @@ empty_stack_buckets() {
       fi
       total=$((total + count))
     done
-    [ "$total" != "0" ] || return 0
-    [ "$pass" = "10" ] || sleep 30
+    if [ "$total" = "0" ] || [ "$passes" = "1" ]; then
+      return 0
+    fi
+    [ "$pass" = "$passes" ] || sleep 30
   done
-  echo "sweep: $stack's buckets were still being written to after 10 passes" >&2
+  echo "sweep: $stack's buckets were still being written to after $passes passes" >&2
+  return 1
 }
 
 # Deletes every object version and delete marker in a bucket, 1000 at a time
@@ -262,7 +269,7 @@ empty_stack_buckets() {
 # bucket's objects list with version ID `null`, which deletes them too.
 # `delete-objects` exits 0 when some keys fail, so its `Errors` are checked.
 empty_bucket() {
-  local bucket="$1" batch batch_file out deleted=0
+  local bucket="$1" batch batch_file failures deleted=0
   while :; do
     if ! batch="$(aws s3api list-object-versions --bucket "$bucket" --max-keys 1000 --no-paginate \
       --query '{Quiet: `true`, Objects: [(Versions || `[]`)[].{Key: Key, VersionId: VersionId}, (DeleteMarkers || `[]`)[].{Key: Key, VersionId: VersionId}][]}' \
@@ -282,14 +289,14 @@ empty_bucket() {
     # From a file: 1000 entries pass Linux's 128 KiB limit on one argument.
     batch_file="$(mktemp)"
     printf '%s' "$batch" >"$batch_file"
-    if ! out="$(aws s3api delete-objects --bucket "$bucket" --delete "file://$batch_file" \
+    if ! failures="$(aws s3api delete-objects --bucket "$bucket" --delete "file://$batch_file" \
       --query 'length(Errors || `[]`)' --output text)"; then
       rm -f "$batch_file"
       return 1
     fi
     rm -f "$batch_file"
-    if [ "$out" != "0" ]; then
-      echo "sweep: $out objects in $bucket could not be deleted" >&2
+    if [ "$failures" != "0" ]; then
+      echo "sweep: $failures objects in $bucket could not be deleted" >&2
       return 1
     fi
     deleted=$((deleted + $(printf '%s' "$batch" | grep -c '"Key"')))
@@ -450,24 +457,31 @@ if [ "$WAIT" = "1" ]; then
     if aws cloudformation wait stack-delete-complete --stack-name "$name"; then
       continue
     fi
+    echo "sweep: $name did not delete cleanly; its last failure events:" >&2
+    aws cloudformation describe-stack-events --stack-name "$name" \
+      --query "StackEvents[?ends_with(ResourceStatus, 'FAILED')] | [0:5].[LogicalResourceId, ResourceStatusReason]" \
+      --output text >&2 || true
     # Once, here, rather than leaving it to the next sweep: this shard's next
-    # run deploys into the same name, and fails on a DELETE_FAILED stack.
-    if [ "$(harness_stack_status "$name" || true)" = "DELETE_FAILED" ]; then
+    # run deploys into the same name, and fails on a DELETE_FAILED stack. Only
+    # when a bucket is what failed: a retry of anything else would most likely
+    # fail the same way, and could run the step out of time.
+    if [ "$(harness_stack_status "$name" || true)" = "DELETE_FAILED" ] \
+      && [ -n "$(aws cloudformation list-stack-resources --stack-name "$name" \
+        --query "StackResourceSummaries[?ResourceType=='AWS::S3::Bucket' && ResourceStatus=='DELETE_FAILED'].LogicalResourceId" \
+        --output text 2>/dev/null | grep -v '^None$' || true)" ]; then
       if empty_stack_buckets "$name"; then
         echo "sweep: retrying $name's delete"
         aws cloudformation delete-stack --stack-name "$name"
         if aws cloudformation wait stack-delete-complete --stack-name "$name"; then
+          echo "sweep: $name deleted on the retry"
           continue
         fi
+        echo "sweep: $name's retried delete failed too" >&2
       else
         echo "sweep: could not empty $name's buckets; not retrying its delete" >&2
       fi
     fi
     FAILED=1
-    echo "sweep: $name did not delete cleanly; its last failure events:" >&2
-    aws cloudformation describe-stack-events --stack-name "$name" \
-      --query "StackEvents[?ends_with(ResourceStatus, 'FAILED')] | [0:5].[LogicalResourceId, ResourceStatusReason]" \
-      --output text >&2 || true
   done
   if [ "$FAILED" = "1" ]; then
     echo "sweep: at least one delete failed; the next sweep retries DELETE_FAILED stacks" >&2
