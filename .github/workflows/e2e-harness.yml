@@ -536,7 +536,9 @@ jobs:
         #
         # 65 minutes: up to 20 for a stack a timed-out run left mid-update to
         # settle (`settled_status`), then a Containers stack's ECS drain and
-        # CloudFront delete, which can pass 40.
+        # CloudFront delete, which can pass 40. A delete that ends in
+        # DELETE_FAILED is retried once after emptying its buckets (up to 5
+        # minutes), and by then only the buckets are left to delete.
         timeout-minutes: 65
         run: ./scripts/e2e-sweep.sh --apply --shared --wait
 

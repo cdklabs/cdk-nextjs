@@ -49,7 +49,8 @@ STS for a 3h session, and STS rejects the request outright if the role still
 allows only the 1h default.
 
 Re-run it as well on an account whose role predates the harness policy the same
-file adds. The harness scripts call CloudFormation, CloudFront, Lambda and
-CloudWatch Logs directly as this role (reading stack outputs, invalidating after
-a hotswap, deleting orphaned `hrns-*` stacks). Without that policy, every deploy
+file adds, or that predates a grant added to it since. The harness scripts call
+CloudFormation, CloudFront, Lambda, S3 and CloudWatch Logs directly as this role
+(reading stack outputs, invalidating after a hotswap, deleting orphaned `hrns-*`
+stacks and emptying their buckets). Without that policy, every deploy
 fails its invalidation and the cleanup step can't delete the shard's stack.

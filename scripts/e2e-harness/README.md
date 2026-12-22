@@ -774,8 +774,11 @@ keeps any stack with an operation in flight (`*_IN_PROGRESS`); a named one
 (`--shared`, `--stack`) waits up to 20 minutes for it to settle, then deletes.
 
 A stack left in `DELETE_FAILED` is retried by the next sweep, through the same
-gates. `--wait` blocks until each delete finishes and exits non-zero if one ends
-in `DELETE_FAILED`, printing the failing resources; CI's per-shard delete uses it
+gates, after its buckets are emptied: objects written after a bucket's
+`autoDeleteObjects` ran (a cancelled hotswap's BucketDeployment, say) would
+otherwise keep it from ever deleting. `--wait` blocks until each delete
+finishes, retries one that ends in `DELETE_FAILED` once the same way, and exits
+non-zero if it fails again, printing the failing resources; CI's per-shard delete uses it
 so the next run never deploys into a stack that is still being deleted. To delete
 a stack you just created, name it — `--shared` or `--stack NAME`, which narrows
 the sweep to that one stack instead of lowering the age floor for every stack in

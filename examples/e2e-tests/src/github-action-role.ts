@@ -38,8 +38,8 @@ class AwsGitHubActionRole extends Stack {
     // function's `LastModified`, tail its logs, hotswap and delete orphaned
     // stacks. Each statement below is one of those, scoped to the harness's
     // `hrns-` names; DeleteStack and CreateInvalidation are also scoped to its
-    // `cdk-nextjs:harness=1` tag, while the Lambda and ECS hotswap grants rely on
-    // the name prefix alone. Keep in step with HARNESS_STACK_PREFIX /
+    // `cdk-nextjs:harness=1` tag, while the Lambda and ECS hotswap grants and the
+    // S3 bucket-emptying ones rely on the name prefix alone. Keep in step with HARNESS_STACK_PREFIX /
     // HARNESS_TAG_* in common.sh.
     const stackArn = this.formatArn({
       service: "cloudformation",
@@ -93,17 +93,24 @@ class AwsGitHubActionRole extends Stack {
     // `autoDeleteObjects` ran keep them, and the stack, from ever deleting.
     // CloudFormation names each bucket `<stack name, lowercased>-...`. S3 has no
     // resource tags in IAM conditions for these actions, so the name prefix
-    // alone scopes them.
+    // scopes them, and `s3:ResourceAccount` pins them to this account, which a
+    // bucket ARN does not name. Versions too: a Web Function's code bucket is
+    // versioned.
+    const thisAccount = {
+      StringEquals: { "s3:ResourceAccount": this.account },
+    };
     role.addToPrincipalPolicy(
       new PolicyStatement({
-        actions: ["s3:ListBucket"],
+        actions: ["s3:ListBucket", "s3:ListBucketVersions"],
         resources: [`arn:${this.partition}:s3:::${HARNESS_STACK_PREFIX}*`],
+        conditions: thisAccount,
       }),
     );
     role.addToPrincipalPolicy(
       new PolicyStatement({
-        actions: ["s3:DeleteObject"],
+        actions: ["s3:DeleteObject", "s3:DeleteObjectVersion"],
         resources: [`arn:${this.partition}:s3:::${HARNESS_STACK_PREFIX}*/*`],
+        conditions: thisAccount,
       }),
     );
     // A harness stack is deployed through the bootstrap's CloudFormation

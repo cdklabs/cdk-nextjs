@@ -17,7 +17,7 @@
 # `--wait` blocks until every delete finishes and exits non-zero if any ends in
 # DELETE_FAILED, so a caller that deploys into the same name next (a CI shard)
 # never starts while the old stack is still DELETE_IN_PROGRESS. A delete that
-# fails on a non-empty bucket is retried once, after emptying it.
+# ends in DELETE_FAILED is retried once, after emptying the stack's buckets.
 #
 # `--stack NAME` (or `--shared`) narrows the sweep to one stack by name and drops
 # the age floor. That is the *only* safe way to delete a stack minutes after
@@ -227,26 +227,67 @@ settled_status() {
 # DELETE_FAILED for five days, failing that shard of every run.
 #
 # Only the stack's own buckets, by physical ID, and only those not yet deleted.
-# The harness's buckets are unversioned, so `s3 rm` leaves nothing behind. A
-# bucket that is already gone is skipped.
+# A Global Web Functions stack's code bucket (`WebFunctionCode
+# .fromAssetToManagedBucket`) is versioned, where `s3 rm` would only add delete
+# markers, so every version and delete marker goes. A bucket that is already
+# gone is skipped.
+#
+# The writes that left the bucket full can still be landing: a BucketDeployment
+# Lambda runs for up to 15 minutes. So it empties in passes 30 seconds apart,
+# until one finds nothing, bounded at 10; a delete that still fails after that
+# is left to the next sweep.
 empty_stack_buckets() {
-  local stack="$1" buckets bucket out
+  local stack="$1" buckets bucket count total pass
   buckets="$(aws cloudformation list-stack-resources --stack-name "$stack" \
     --query "StackResourceSummaries[?ResourceType=='AWS::S3::Bucket' && ResourceStatus!='DELETE_COMPLETE'].PhysicalResourceId" \
     --output text)" || return 1
-  for bucket in $buckets; do
-    [ "$bucket" != "None" ] || continue
-    echo "sweep: emptying $bucket, which $stack has not deleted"
-    if ! out="$(aws s3 rm "s3://$bucket" --recursive --only-show-errors 2>&1)"; then
-      case "$out" in
-        *NoSuchBucket*) ;;
+  for pass in $(seq 1 10); do
+    total=0
+    for bucket in $buckets; do
+      [ "$bucket" != "None" ] || continue
+      count="$(empty_bucket "$bucket")" || return 1
+      if [ "$count" != "0" ]; then
+        echo "sweep: deleted $count objects from $bucket, which $stack has not deleted"
+      fi
+      total=$((total + count))
+    done
+    [ "$total" != "0" ] || return 0
+    [ "$pass" = "10" ] || sleep 30
+  done
+  echo "sweep: $stack's buckets were still being written to after 10 passes" >&2
+}
+
+# Deletes every object version and delete marker in a bucket, 1000 at a time
+# (the most one `delete-objects` takes), and prints how many. An unversioned
+# bucket's objects list with version ID `null`, which deletes them too.
+# `delete-objects` exits 0 when some keys fail, so its `Errors` are checked.
+empty_bucket() {
+  local bucket="$1" batch out deleted=0
+  while :; do
+    if ! batch="$(aws s3api list-object-versions --bucket "$bucket" --max-keys 1000 --no-paginate \
+      --query '{Quiet: `true`, Objects: [(Versions || `[]`)[].{Key: Key, VersionId: VersionId}, (DeleteMarkers || `[]`)[].{Key: Key, VersionId: VersionId}][]}' \
+      --output json 2>&1)"; then
+      case "$batch" in
+        *NoSuchBucket*) break ;;
         *)
-          printf '%s\n' "$out" >&2
+          printf '%s\n' "$batch" >&2
           return 1
           ;;
       esac
     fi
+    case "$batch" in
+      *'"Key"'*) ;;
+      *) break ;;
+    esac
+    out="$(aws s3api delete-objects --bucket "$bucket" --delete "$batch" \
+      --query 'length(Errors || `[]`)' --output text)" || return 1
+    if [ "$out" != "0" ]; then
+      echo "sweep: $out objects in $bucket could not be deleted" >&2
+      return 1
+    fi
+    deleted=$((deleted + $(printf '%s' "$batch" | grep -c '"Key"')))
   done
+  printf '%s' "$deleted"
 }
 
 DESCRIPTION="harness stacks unused for ${MAX_AGE_HOURS}h"
@@ -404,12 +445,15 @@ if [ "$WAIT" = "1" ]; then
     fi
     # Once, here, rather than leaving it to the next sweep: this shard's next
     # run deploys into the same name, and fails on a DELETE_FAILED stack.
-    if [ "$(harness_stack_status "$name" || true)" = "DELETE_FAILED" ] \
-      && empty_stack_buckets "$name"; then
-      echo "sweep: retrying $name's delete"
-      aws cloudformation delete-stack --stack-name "$name"
-      if aws cloudformation wait stack-delete-complete --stack-name "$name"; then
-        continue
+    if [ "$(harness_stack_status "$name" || true)" = "DELETE_FAILED" ]; then
+      if empty_stack_buckets "$name"; then
+        echo "sweep: retrying $name's delete"
+        aws cloudformation delete-stack --stack-name "$name"
+        if aws cloudformation wait stack-delete-complete --stack-name "$name"; then
+          continue
+        fi
+      else
+        echo "sweep: could not empty $name's buckets; not retrying its delete" >&2
       fi
     fi
     FAILED=1
