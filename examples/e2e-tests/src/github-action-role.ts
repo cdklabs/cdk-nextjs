@@ -39,8 +39,8 @@ class AwsGitHubActionRole extends Stack {
     // stacks. Each statement below is one of those, scoped to the harness's
     // `hrns-` names; DeleteStack and CreateInvalidation are also scoped to its
     // `cdk-nextjs:harness=1` tag, while the Lambda and ECS hotswap grants and the
-    // S3 bucket-emptying ones rely on the name prefix alone. Keep in step with HARNESS_STACK_PREFIX /
-    // HARNESS_TAG_* in common.sh.
+    // S3 bucket-emptying ones rely on the name prefix alone. Keep in step with
+    // HARNESS_STACK_PREFIX / HARNESS_TAG_* in common.sh.
     const stackArn = this.formatArn({
       service: "cloudformation",
       resource: "stack",

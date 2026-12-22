@@ -334,11 +334,11 @@ jobs:
     # Web Functions run Arm64 only, and the other types deploy the host's
     # architecture.
     runs-on: ubuntu-26.04-arm
-    # The sum of the capped steps below - warm 25, run 150, delete 65 - plus ~50
+    # The sum of the capped steps below - warm 25, run 150, delete 80 - plus ~50
     # for setup.
     # The step caps are what guarantee the delete its time; this only has to
     # stay above their sum.
-    timeout-minutes: 290
+    timeout-minutes: 305
     permissions:
       id-token: write
       contents: read
@@ -472,7 +472,7 @@ jobs:
       - name: Run the harness
         working-directory: nextjs
         # Capped, so a slow run ends here rather than at the job timeout, and the
-        # stack deletion below still gets its 65 minutes to `--wait` for its
+        # stack deletion below still gets its 80 minutes to `--wait` for its
         # result. See the job's `timeout-minutes`.
         timeout-minutes: 150
         env:
@@ -516,8 +516,8 @@ jobs:
         with:
           aws-region: us-east-1
           role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT }}:role/GitHubActionRole
-          # Outlasts the delete step's cap; the default hour would not.
-          role-duration-seconds: 4200
+          # Outlasts the delete step's 80-minute cap; the default hour would not.
+          role-duration-seconds: 5100
 
       - name: Delete this shard's stack
         if: ${{ always() }}
@@ -534,12 +534,12 @@ jobs:
         # against a stack still DELETE_IN_PROGRESS (a CloudFront delete takes 15+
         # minutes), and a DELETE_FAILED would go unnoticed until the sweep.
         #
-        # 65 minutes: up to 20 for a stack a timed-out run left mid-update to
+        # 80 minutes: up to 20 for a stack a timed-out run left mid-update to
         # settle (`settled_status`), then a Containers stack's ECS drain and
         # CloudFront delete, which can pass 40. A delete that ends in
-        # DELETE_FAILED is retried once after emptying its buckets (up to 5
-        # minutes), and by then only the buckets are left to delete.
-        timeout-minutes: 65
+        # DELETE_FAILED is retried once, after emptying its buckets (up to 5
+        # minutes); what it fails on is usually all that is left by then.
+        timeout-minutes: 80
         run: ./scripts/e2e-sweep.sh --apply --shared --wait
 
       - name: Check the manifest's screening counts

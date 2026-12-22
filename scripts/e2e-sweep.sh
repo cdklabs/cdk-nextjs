@@ -262,7 +262,7 @@ empty_stack_buckets() {
 # bucket's objects list with version ID `null`, which deletes them too.
 # `delete-objects` exits 0 when some keys fail, so its `Errors` are checked.
 empty_bucket() {
-  local bucket="$1" batch out deleted=0
+  local bucket="$1" batch batch_file out deleted=0
   while :; do
     if ! batch="$(aws s3api list-object-versions --bucket "$bucket" --max-keys 1000 --no-paginate \
       --query '{Quiet: `true`, Objects: [(Versions || `[]`)[].{Key: Key, VersionId: VersionId}, (DeleteMarkers || `[]`)[].{Key: Key, VersionId: VersionId}][]}' \
@@ -279,8 +279,15 @@ empty_bucket() {
       *'"Key"'*) ;;
       *) break ;;
     esac
-    out="$(aws s3api delete-objects --bucket "$bucket" --delete "$batch" \
-      --query 'length(Errors || `[]`)' --output text)" || return 1
+    # From a file: 1000 entries pass Linux's 128 KiB limit on one argument.
+    batch_file="$(mktemp)"
+    printf '%s' "$batch" >"$batch_file"
+    if ! out="$(aws s3api delete-objects --bucket "$bucket" --delete "file://$batch_file" \
+      --query 'length(Errors || `[]`)' --output text)"; then
+      rm -f "$batch_file"
+      return 1
+    fi
+    rm -f "$batch_file"
     if [ "$out" != "0" ]; then
       echo "sweep: $out objects in $bucket could not be deleted" >&2
       return 1

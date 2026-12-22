@@ -778,8 +778,9 @@ gates, after its buckets are emptied: objects written after a bucket's
 `autoDeleteObjects` ran (a cancelled hotswap's BucketDeployment, say) would
 otherwise keep it from ever deleting. `--wait` blocks until each delete
 finishes, retries one that ends in `DELETE_FAILED` once the same way, and exits
-non-zero if it fails again, printing the failing resources; CI's per-shard delete uses it
-so the next run never deploys into a stack that is still being deleted. To delete
+non-zero if it fails again, printing the failing resources; CI's per-shard
+delete uses it so the next run never deploys into a stack that is still being
+deleted. To delete
 a stack you just created, name it — `--shared` or `--stack NAME`, which narrows
 the sweep to that one stack instead of lowering the age floor for every stack in
 the account.
