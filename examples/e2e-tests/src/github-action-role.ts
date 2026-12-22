@@ -36,11 +36,11 @@ class AwsGitHubActionRole extends Stack {
     // scripts/e2e-harness/common.sh) also call the AWS CLI directly, as this role,
     // to read stack outputs, invalidate the distribution, read the server
     // function's `LastModified`, tail its logs, hotswap, and delete orphaned
-    // stacks and empty their buckets. Each statement below is one of those, scoped to the harness's
-    // `hrns-` names; DeleteStack and CreateInvalidation are also scoped to its
-    // `cdk-nextjs:harness=1` tag, while the Lambda and ECS hotswap grants and the
-    // S3 bucket-emptying ones rely on the name prefix alone. Keep in step with
-    // HARNESS_STACK_PREFIX / HARNESS_TAG_* in common.sh.
+    // stacks and empty their buckets. Each statement below is one of those, scoped
+    // to the harness's `hrns-` names; DeleteStack and CreateInvalidation are also
+    // scoped to its `cdk-nextjs:harness=1` tag, while the Lambda and ECS hotswap
+    // grants and the S3 bucket-emptying ones rely on the name prefix alone. Keep
+    // in step with HARNESS_STACK_PREFIX / HARNESS_TAG_* in common.sh.
     const stackArn = this.formatArn({
       service: "cloudformation",
       resource: "stack",

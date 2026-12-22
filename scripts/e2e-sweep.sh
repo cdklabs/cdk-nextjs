@@ -271,17 +271,24 @@ empty_stack_buckets() {
 empty_bucket() {
   local bucket="$1" batch batch_file failures deleted=0
   while :; do
+    # stderr apart: a CLI warning on a successful call would corrupt the batch.
+    batch_file="$(mktemp)"
     if ! batch="$(aws s3api list-object-versions --bucket "$bucket" --max-keys 1000 --no-paginate \
       --query '{Quiet: `true`, Objects: [(Versions || `[]`)[].{Key: Key, VersionId: VersionId}, (DeleteMarkers || `[]`)[].{Key: Key, VersionId: VersionId}][]}' \
-      --output json 2>&1)"; then
-      case "$batch" in
-        *NoSuchBucket*) break ;;
+      --output json 2>"$batch_file")"; then
+      case "$(cat "$batch_file")" in
+        *NoSuchBucket*)
+          rm -f "$batch_file"
+          break
+          ;;
         *)
-          printf '%s\n' "$batch" >&2
+          cat "$batch_file" >&2
+          rm -f "$batch_file"
           return 1
           ;;
       esac
     fi
+    rm -f "$batch_file"
     case "$batch" in
       *'"Key"'*) ;;
       *) break ;;
@@ -471,8 +478,8 @@ if [ "$WAIT" = "1" ]; then
         --output text 2>/dev/null | grep -v '^None$' || true)" ]; then
       if empty_stack_buckets "$name"; then
         echo "sweep: retrying $name's delete"
-        aws cloudformation delete-stack --stack-name "$name"
-        if aws cloudformation wait stack-delete-complete --stack-name "$name"; then
+        if aws cloudformation delete-stack --stack-name "$name" \
+          && aws cloudformation wait stack-delete-complete --stack-name "$name"; then
           echo "sweep: $name deleted on the retry"
           continue
         fi

@@ -52,5 +52,5 @@ Re-run it as well on an account whose role predates the harness policy the same
 file adds, or that predates a grant added to it since. The harness scripts call
 CloudFormation, CloudFront, Lambda, S3 and CloudWatch Logs directly as this role
 (reading stack outputs, invalidating after a hotswap, deleting orphaned `hrns-*`
-stacks and emptying their buckets). Without that policy, every deploy
-fails its invalidation and the cleanup step can't delete the shard's stack.
+stacks and emptying their buckets). Without that policy, every deploy fails its
+invalidation and the cleanup step can't delete the shard's stack.
