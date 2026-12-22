@@ -1477,6 +1477,10 @@ const NON_BINARY_EXTENSIONS = new Set([
  * (`@next/safe-image-optimization`'s `safe-image-optimization-worker.<platform>`,
  * `esbuild`'s `bin/esbuild`) ships it. Executables have no common extension,
  * so it's the mode that picks them out.
+ *
+ * Except on Windows, which reports no executable bits, so every file without a
+ * text name is read there. That can also name a package whose foreign binary
+ * nothing spawns, which is a warning to dismiss rather than a missed one.
  */
 function mayBeNativeBinary(entry: Dirent): boolean {
   if (!entry.isFile()) return false;
@@ -1484,6 +1488,7 @@ function mayBeNativeBinary(entry: Dirent): boolean {
   if (NON_BINARY_EXTENSIONS.has(extname(entry.name).toLowerCase())) {
     return false;
   }
+  if (process.platform === "win32") return true;
   // eslint-disable-next-line no-bitwise
   return (statSync(join(entry.parentPath, entry.name)).mode & 0o111) !== 0;
 }
