@@ -10,7 +10,8 @@ arm64, is staged for the wrong platform and fails with `MODULE_NOT_FOUND` or
 
 Synth warns about this, naming each staged package whose native binaries
 (`.node` addons, and files with an executable bit) are all for a platform other
-than the target:
+than the target. Windows has no executable bits, so a synth there reads every
+file not named like text or code instead:
 
 ```
 [WARNING] /MyStack/Nextjs/NextjsBuild: [cdk-nextjs] Deployment root "default"

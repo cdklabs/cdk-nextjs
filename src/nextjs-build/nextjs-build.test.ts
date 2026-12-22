@@ -806,10 +806,14 @@ describe("listTree", () => {
 /** A `.node` file carrying just enough header to be read as `platform`. */
 function writeAddon(
   path: string,
-  platform: "linux-arm64" | "linux-x64" | "darwin",
+  platform: "linux-arm64" | "linux-x64" | "darwin" | "win32",
 ) {
-  const header = Buffer.alloc(20);
-  if (platform === "darwin") {
+  const header = Buffer.alloc(platform === "win32" ? 0x84 : 20);
+  if (platform === "win32") {
+    header.write("MZ", 0, "latin1");
+    header.writeUInt32LE(0x80, 0x3c);
+    header.write("PE\0\0", 0x80, "latin1");
+  } else if (platform === "darwin") {
     header.writeUInt32BE(0xcffaedfe, 0);
   } else {
     header.writeUInt32BE(0x7f454c46, 0);
@@ -935,6 +939,34 @@ describe("findForeignNativePackages", () => {
     chmodSync(script, 0o755);
 
     expect(findForeignNativePackages(dir, "linux-arm64")).toEqual([]);
+  });
+
+  it("finds executables by header on Windows, which has no executable bits", () => {
+    // Read-only, but configurable.
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    try {
+      const nsio = "node_modules/@next/safe-image-optimization-win32-x64-msvc";
+      pkg(nsio);
+      const worker = join(
+        dir,
+        nsio,
+        "safe-image-optimization-worker.win32-x64-msvc",
+      );
+      writeAddon(worker, "win32");
+      chmodSync(worker, 0o644);
+      pkg("node_modules/ok");
+      const own = join(dir, "node_modules/ok/bin/tool");
+      writeAddon(own, "linux-arm64");
+      chmodSync(own, 0o644);
+      // Still skipped by name.
+      pkg("app");
+      writeAddon(join(dir, "app/.next/server/chunk.js"), "win32");
+
+      expect(findForeignNativePackages(dir, "linux-arm64")).toEqual([nsio]);
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
   });
 
   it("tells architectures apart", () => {
