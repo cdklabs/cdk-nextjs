@@ -35,12 +35,12 @@ class AwsGitHubActionRole extends Stack {
     // which covers `cdk deploy`. The harness scripts (scripts/e2e-*.sh,
     // scripts/e2e-harness/common.sh) also call the AWS CLI directly, as this role,
     // to read stack outputs, invalidate the distribution, read the server
-    // function's `LastModified`, tail its logs, hotswap and delete orphaned
-    // stacks. Each statement below is one of those, scoped to the harness's
-    // `hrns-` names; DeleteStack and CreateInvalidation are also scoped to its
-    // `cdk-nextjs:harness=1` tag, while the Lambda and ECS hotswap grants rely on
-    // the name prefix alone. Keep in step with HARNESS_STACK_PREFIX /
-    // HARNESS_TAG_* in common.sh.
+    // function's `LastModified`, tail its logs, hotswap, and delete orphaned
+    // stacks and empty their buckets. Each statement below is one of those, scoped
+    // to the harness's `hrns-` names; DeleteStack and CreateInvalidation are also
+    // scoped to its `cdk-nextjs:harness=1` tag, while the Lambda and ECS hotswap
+    // grants and the S3 bucket-emptying ones rely on the name prefix alone. Keep
+    // in step with HARNESS_STACK_PREFIX / HARNESS_TAG_* in common.sh.
     const stackArn = this.formatArn({
       service: "cloudformation",
       resource: "stack",
@@ -86,6 +86,32 @@ class AwsGitHubActionRole extends Stack {
         actions: ["cloudformation:DeleteStack"],
         resources: [stackArn],
         conditions: harnessTag,
+      }),
+    );
+    // `e2e-sweep.sh` empties a DELETE_FAILED stack's buckets before retrying its
+    // delete (`empty_stack_buckets`): objects written after the buckets'
+    // `autoDeleteObjects` ran keep them, and the stack, from ever deleting.
+    // CloudFormation names each bucket `<stack name, lowercased>-...`. S3 has no
+    // resource tags in IAM conditions for these actions, so the name prefix
+    // scopes them, and `s3:ResourceAccount` pins them to this account, which a
+    // bucket ARN does not name. Versions, not just objects: the script lists
+    // and deletes by version ID, since a Web Function's code bucket is
+    // versioned.
+    const thisAccount = {
+      StringEquals: { "s3:ResourceAccount": this.account },
+    };
+    role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ["s3:ListBucketVersions"],
+        resources: [`arn:${this.partition}:s3:::${HARNESS_STACK_PREFIX}*`],
+        conditions: thisAccount,
+      }),
+    );
+    role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ["s3:DeleteObject", "s3:DeleteObjectVersion"],
+        resources: [`arn:${this.partition}:s3:::${HARNESS_STACK_PREFIX}*/*`],
+        conditions: thisAccount,
       }),
     );
     // A harness stack is deployed through the bootstrap's CloudFormation
