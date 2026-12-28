@@ -196,6 +196,8 @@ verdict below.
 | `invalid-static-asset-404-pages` (+ `-asset-prefix`, `-base-path`) | 2 / 3 each | Same case, same reason                                                                                         |
 | `next-form/default/app-dir`                                        | 13 / 14    | `flakey`: `should soft-navigate on submit and show the prefetched loading state` — timing                      |
 | `app-dir/app-client-cache/client-cache.defaults`                   | 9 / 10     | `flakey`: `should refetch the full page after 5 mins` — timing (upstream wait is a no-op)                      |
+| `app-dir/metadata-streaming`                                       | 18 / 19    | `flakey`: `should load the initial html without slow metadata during navigation` — timing (3 s in 3 s)         |
+| `rewrites-manual-href-as`                                          | 1 / 2      | `flakey`: `should allow manual href/as on index page` — timing (no wait after the click)                       |
 | `app-dir/metadata-streaming-parallel-routes`                       | 4 / 6      | 2 `should only bundle the selected metadata resolution implementation` — no signal (`@gate !deploy` inversion) |
 | `app-dir/segment-cache/metadata`                                   | 2 / 3      | `requests only the head when the page segments are cached` — no signal (`@gate !deploy` inversion)             |
 | `app-dir/segment-cache/cached-navigations`                         | 21 / 22    | `caches a fully static on-demand param for repeated navigations` — unsupported (`next start` serving)          |
@@ -218,6 +220,17 @@ and on Regional Functions in the 2026-10-13 one. next.js skips the same case in 
 own `test/deploy-tests-manifest.json`, and vercel/next.js#95857 (open) replaces the
 wait with one on the prefetch response. Drop the entry once the pin includes that
 change.
+
+The `metadata-streaming` case clicks through to `/slow`, whose `generateMetadata`
+sleeps 3 s, then waits for the title inside `retry`'s 3 s default window. The
+title cannot appear before the sleep ends, so the round trip to the origin decides
+it. It failed both attempts on Global Web Functions in the first attempt of the
+2026-11-25, 2026-12-01 and 2026-12-25 scheduled runs, and passed on each re-run.
+
+The `rewrites-manual-href-as` case clicks `#to-modal` and asserts `#modal` at once,
+with no wait or `retry`, so any latency in the client-side navigation fails it. It
+failed both attempts on Regional Containers in the first attempt of the 2026-12-19
+and 2026-12-25 scheduled runs, and passed on each re-run.
 
 ## Fixed
 

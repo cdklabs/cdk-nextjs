@@ -567,6 +567,31 @@
         "app dir client cache semantics (default semantics) prefetch={undefined} - default should refetch the full page after 5 mins"
       ]
     },
+    "test/e2e/app-dir/metadata-streaming/metadata-streaming.test.ts": {
+      "comment": [
+        "18 of 19 cases; one is flakey. It navigates to `/slow`, whose `generateMetadata` sleeps 3 s,",
+        "and waits for the title inside `retry`'s 3 s default window, so any origin latency loses.",
+        "Failed both attempts on Global Web Functions on the first attempt of the 2026-11-25, 2026-12-01",
+        "and 2026-12-25 scheduled runs, and passed on each re-run, with no cdk-nextjs error.",
+        "See docs/harness-coverage.md."
+      ],
+      "failed": [],
+      "flakey": [
+        "app-dir - metadata-streaming should load the initial html without slow metadata during navigation"
+      ]
+    },
+    "test/e2e/rewrites-manual-href-as/rewrites-manual-href-as.test.ts": {
+      "comment": [
+        "1 of 2 cases; one is flakey. It clicks `#to-modal` and asserts `#modal` at once, with no",
+        "wait or `retry`, so it loses whenever the client-side navigation is not instant. Failed both",
+        "attempts on Regional Containers on the first attempt of the 2026-12-19 and 2026-12-25",
+        "scheduled runs, and passed on each re-run, with no cdk-nextjs error. See docs/harness-coverage.md."
+      ],
+      "failed": [],
+      "flakey": [
+        "rewrites manual href/as should allow manual href/as on index page"
+      ]
+    },
     "test/e2e/app-dir/trailingslash/trailingslash.test.ts": {
       "comment": [
         "6 of 8 cases. A file in `suites` is included with its named cases skipped,",
